@@ -3708,6 +3708,7 @@ impl Parser {
         let mut beside_host: Option<(String, bool, Quantity)> = None;
         let mut placement = OpeningPlacement::Center;
         let mut main_breaker = Quantity::new(63.0, Unit::A);
+        let mut cable: Option<Quantity> = None;
         let mut height = Quantity::mm(1500.0);
 
         while self.peek().kind != TokenKind::RBrace && self.peek().kind != TokenKind::Eof {
@@ -3735,6 +3736,10 @@ impl Parser {
                 "main_breaker" => {
                     let (q, _) = self.parse_quantity()?;
                     main_breaker = q;
+                }
+                "cable" | "supply_cable" | "incomer_cable" => {
+                    let (q, _) = self.parse_quantity()?;
+                    cable = Some(q);
                 }
                 "height" => {
                     let (q, _) = self.parse_quantity()?;
@@ -3767,6 +3772,7 @@ impl Parser {
             id,
             mount,
             main_breaker,
+            cable,
             height,
             span: start.merge(&end),
         })

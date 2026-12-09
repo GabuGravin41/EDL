@@ -88,10 +88,21 @@ pub fn compile_project(project: &ProjectAst) -> CanonicalIr {
     };
 
     // 2. Solve Tier 1 + Tier 2 room linear constraints
+    let arch_empty = project.arch.rooms.is_empty();
+    if arch_empty && project.mep_elec.installations.is_empty() && project.extensions.is_empty() {
+        diagnostics.push(Diagnostic::error(
+            "E_ARCH_EMPTY_DESIGN",
+            "semantics",
+            "Project declares 0 rooms; cannot pass architectural verification vacuously",
+            Some(project.span.clone()),
+        ));
+    }
     let solve = solve_rooms(project);
     diagnostics.extend(solve.diagnostics.clone());
 
-    let solver_status = if solve.diagnostics.iter().any(|d| d.severity == Severity::Error) {
+    let solver_status = if arch_empty {
+        VerificationStatus::Unverified
+    } else if solve.diagnostics.iter().any(|d| d.severity == Severity::Error) {
         VerificationStatus::Violated
     } else {
         VerificationStatus::ExactlyChecked
@@ -102,7 +113,9 @@ pub fn compile_project(project: &ProjectAst) -> CanonicalIr {
         method: "rref_linear_solver_with_provenance_v0.1".to_string(),
         tolerance_mm: Some(1e-7),
         subjects: project.arch.rooms.iter().map(|r| r.id.clone()).collect(),
-        details: if solve.remaining_dof.is_empty() && solver_status == VerificationStatus::ExactlyChecked {
+        details: if arch_empty {
+            "No rooms declared (cannot verify vacuously)".to_string()
+        } else if solve.remaining_dof.is_empty() && solver_status == VerificationStatus::ExactlyChecked {
             format!(
                 "All {} room(s) uniquely determined (0 remaining DOF, {} equations)",
                 solve.room_rects.len(),
@@ -836,15 +849,19 @@ pub fn compile_project(project: &ProjectAst) -> CanonicalIr {
                 }
                 evidence.push(EvidenceRecord {
                     check_id: "V1_no_room_overlap".to_string(),
-                    status: if overlap_pairs.is_empty() {
+                    status: if names.is_empty() {
+                        VerificationStatus::Unverified
+                    } else if overlap_pairs.is_empty() {
                         VerificationStatus::ExactlyChecked
                     } else {
                         VerificationStatus::Violated
                     },
                     method: "exact_aabb_interior_overlap_v0.1".to_string(),
                     tolerance_mm: Some(EPS_MM),
-                    subjects: names,
-                    details: if overlap_pairs.is_empty() {
+                    subjects: names.clone(),
+                    details: if names.is_empty() {
+                        "No rooms declared (cannot verify vacuously)".to_string()
+                    } else if overlap_pairs.is_empty() {
                         "0 room overlaps detected".to_string()
                     } else {
                         format!("{} room overlap pair(s) detected", overlap_pairs.len())

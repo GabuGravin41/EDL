@@ -605,6 +605,18 @@ pub fn compile_building_plumbing(ast: &ProjectAst, ir: &mut CanonicalIr) {
         // =========================================================================
         // 4. EXACT ENGINEERING VERIFICATION RULES (P1 – P6)
         // =========================================================================
+        let plumb_empty = nodes.is_empty() && pipes.is_empty();
+        if plumb_empty {
+            ir.diagnostics.push(Diagnostic::error(
+                "E_PLUMB_EMPTY_DESIGN",
+                "plumbing",
+                format!(
+                    "Incomplete building_plumbing '{}' (nodes=0, pipes=0); cannot pass EN 806 / EN 12056 verification vacuously",
+                    model_name
+                ),
+                Some(tree.span.clone()),
+            ));
+        }
 
         // P1: Every wet architectural fixture has required cold (+ hot where applicable) + drainage
         let mut p1_missing: Vec<String> = Vec::new();
@@ -648,7 +660,9 @@ pub fn compile_building_plumbing(ast: &ProjectAst, ir: &mut CanonicalIr) {
         }
         ir.evidence.push(EvidenceRecord {
             check_id: "P1_wet_fixture_supply".to_string(),
-            status: if p1_missing.is_empty() {
+            status: if plumb_empty && p1_missing.is_empty() {
+                VerificationStatus::Unverified
+            } else if p1_missing.is_empty() {
                 VerificationStatus::ExactlyChecked
             } else {
                 VerificationStatus::Violated
@@ -758,7 +772,9 @@ pub fn compile_building_plumbing(ast: &ProjectAst, ir: &mut CanonicalIr) {
         }
         ir.evidence.push(EvidenceRecord {
             check_id: "P2_drainage_sizing_and_slope".to_string(),
-            status: if p2_errs.is_empty() {
+            status: if plumb_empty {
+                VerificationStatus::Unverified
+            } else if p2_errs.is_empty() {
                 VerificationStatus::ExactlyChecked
             } else {
                 VerificationStatus::Violated
@@ -826,7 +842,9 @@ pub fn compile_building_plumbing(ast: &ProjectAst, ir: &mut CanonicalIr) {
         }
         ir.evidence.push(EvidenceRecord {
             check_id: "P3_trap_arm_distance".to_string(),
-            status: if p3_errs.is_empty() {
+            status: if plumb_empty {
+                VerificationStatus::Unverified
+            } else if p3_errs.is_empty() {
                 VerificationStatus::ExactlyChecked
             } else {
                 VerificationStatus::Violated
@@ -874,7 +892,9 @@ pub fn compile_building_plumbing(ast: &ProjectAst, ir: &mut CanonicalIr) {
         }
         ir.evidence.push(EvidenceRecord {
             check_id: "P4_supply_velocity_and_sizing".to_string(),
-            status: if p4_errs.is_empty() {
+            status: if plumb_empty {
+                VerificationStatus::Unverified
+            } else if p4_errs.is_empty() {
                 VerificationStatus::ExactlyChecked
             } else {
                 VerificationStatus::Violated
@@ -984,7 +1004,9 @@ pub fn compile_building_plumbing(ast: &ProjectAst, ir: &mut CanonicalIr) {
         }
         ir.evidence.push(EvidenceRecord {
             check_id: "P6_cross_discipline_clearance".to_string(),
-            status: if p6_clashes.is_empty() {
+            status: if plumb_empty {
+                VerificationStatus::Unverified
+            } else if p6_clashes.is_empty() {
                 VerificationStatus::ExactlyChecked
             } else {
                 VerificationStatus::Violated

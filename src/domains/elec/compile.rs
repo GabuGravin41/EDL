@@ -573,7 +573,8 @@ pub fn compile_electronics(project: &ProjectAst) -> CanonicalIr {
     let _ = propagated_power_nets;
 
     // 2. Run Electrical Rule Checks (ERC) — 100% invariant to presentation/routing style!
-    if comp_order.is_empty() || merged_nets_owned.is_empty() {
+    let circuit_empty = comp_order.is_empty() || merged_nets_owned.is_empty();
+    if circuit_empty {
         diagnostics.push(Diagnostic::error(
             "E_ELEC_EMPTY_CIRCUIT",
             "erc",
@@ -658,7 +659,9 @@ pub fn compile_electronics(project: &ProjectAst) -> CanonicalIr {
                 };
                 evidence.push(EvidenceRecord {
                     check_id: "E1_all_required_pins_connected".to_string(),
-                    status: if unconnected.is_empty() {
+                    status: if circuit_empty {
+                        VerificationStatus::Unverified
+                    } else if unconnected.is_empty() {
                         VerificationStatus::ExactlyChecked
                     } else {
                         VerificationStatus::Violated
@@ -724,7 +727,9 @@ pub fn compile_electronics(project: &ProjectAst) -> CanonicalIr {
                     .collect();
                 evidence.push(EvidenceRecord {
                     check_id: "E2_no_power_ground_short".to_string(),
-                    status: if shorts.is_empty() {
+                    status: if circuit_empty {
+                        VerificationStatus::Unverified
+                    } else if shorts.is_empty() {
                         VerificationStatus::ExactlyChecked
                     } else {
                         VerificationStatus::Violated
@@ -782,7 +787,9 @@ pub fn compile_electronics(project: &ProjectAst) -> CanonicalIr {
                     .collect();
                 evidence.push(EvidenceRecord {
                     check_id: "E3_no_multiple_power_drivers".to_string(),
-                    status: if conflicts.is_empty() {
+                    status: if circuit_empty {
+                        VerificationStatus::Unverified
+                    } else if conflicts.is_empty() {
                         VerificationStatus::ExactlyChecked
                     } else {
                         VerificationStatus::Violated
@@ -859,7 +866,9 @@ pub fn compile_electronics(project: &ProjectAst) -> CanonicalIr {
                 }
                 evidence.push(EvidenceRecord {
                     check_id: "E4_voltage_compatibility".to_string(),
-                    status: if mismatches == 0 {
+                    status: if circuit_empty {
+                        VerificationStatus::Unverified
+                    } else if mismatches == 0 {
                         VerificationStatus::ExactlyChecked
                     } else {
                         VerificationStatus::Violated
@@ -1005,7 +1014,9 @@ pub fn compile_electronics(project: &ProjectAst) -> CanonicalIr {
                     .collect();
                 evidence.push(EvidenceRecord {
                     check_id: "E5_no_single_pin_nets".to_string(),
-                    status: if dangling.is_empty() {
+                    status: if circuit_empty {
+                        VerificationStatus::Unverified
+                    } else if dangling.is_empty() {
                         VerificationStatus::ExactlyChecked
                     } else {
                         VerificationStatus::Violated
@@ -3782,20 +3793,28 @@ pub fn compile_electronics(project: &ProjectAst) -> CanonicalIr {
         } else {
             evidence.push(EvidenceRecord {
                 check_id: format!("E11_sheet_frame_fit_{sheet_name_str}"),
-                status: VerificationStatus::ExactlyChecked,
+                status: if local_entities.is_empty() {
+                    VerificationStatus::Unverified
+                } else {
+                    VerificationStatus::ExactlyChecked
+                },
                 method: "exact_kicad_frame_and_titleblock_bounds_v3.1".to_string(),
                 tolerance_mm: Some(10.16),
                 subjects: vec![sheet_name_str.clone()],
-                details: format!(
-                    "All {} component(s) & {} zone(s) fit cleanly inside '{}' ({:.0}×{:.0}mm) clear of title block; utilization {:.0}% W × {:.0}% H",
-                    local_entities.len(),
-                    local_groups.len(),
-                    sheet_str,
-                    sw,
-                    sh,
-                    util_w_pct,
-                    util_h_pct
-                ),
+                details: if local_entities.is_empty() {
+                    format!("No components placed on '{sheet_name_str}' (cannot verify frame fit vacuously)")
+                } else {
+                    format!(
+                        "All {} component(s) & {} zone(s) fit cleanly inside '{}' ({:.0}×{:.0}mm) clear of title block; utilization {:.0}% W × {:.0}% H",
+                        local_entities.len(),
+                        local_groups.len(),
+                        sheet_str,
+                        sw,
+                        sh,
+                        util_w_pct,
+                        util_h_pct
+                    )
+                },
                 repair_suggestions: Vec::new(),
             });
         }
@@ -3846,14 +3865,22 @@ pub fn compile_electronics(project: &ProjectAst) -> CanonicalIr {
         if overlap_pairs.is_empty() {
             evidence.push(EvidenceRecord {
                 check_id: format!("E12_no_component_overlap_{sheet_name_str}"),
-                status: VerificationStatus::ExactlyChecked,
+                status: if comp_boxes.is_empty() {
+                    VerificationStatus::Unverified
+                } else {
+                    VerificationStatus::ExactlyChecked
+                },
                 method: "exact_symbol_body_aabb_collision_v3.1".to_string(),
                 tolerance_mm: Some(0.2),
                 subjects: vec![sheet_name_str.clone()],
-                details: format!(
-                    "0 component body overlaps across {} placed component(s) on '{sheet_name_str}'",
-                    comp_boxes.len()
-                ),
+                details: if comp_boxes.is_empty() {
+                    format!("No components placed on '{sheet_name_str}' (cannot verify overlap vacuously)")
+                } else {
+                    format!(
+                        "0 component body overlaps across {} placed component(s) on '{sheet_name_str}'",
+                        comp_boxes.len()
+                    )
+                },
                 repair_suggestions: Vec::new(),
             });
         } else {
@@ -4451,7 +4478,8 @@ fn run_derating_checks(
 
         for (cid, comp, rated_w) in &rated_w_comps {
             subjects.push(cid.clone());
-            // Prefer exact MNA branch power; fallback to V^2/R for resistors if branch wasn't listed
+            // Prefer exact MNA branch power; fallback to V^2/R ONLY when both endpoints are low-impedance
+            // (driven rails, ground, or shared by >= 2 resistive branches — avoids false positives on high-Z IC Kelvin sense pins!).
             let dissipated_w = sim
                 .branches
                 .iter()
@@ -4462,12 +4490,21 @@ fn run_derating_checks(
                     if r_ohm <= 1e-9 || comp.pins.len() < 2 {
                         return None;
                     }
-                    let v0 = pin_to_nets
+                    let n0 = pin_to_nets
                         .get(&(cid.clone(), comp.pins[0].name.clone()))
-                        .and_then(|ns| ns.iter().find_map(|n| net_voltage(n)))?;
-                    let v1 = pin_to_nets
+                        .and_then(|ns| ns.first())?;
+                    let n1 = pin_to_nets
                         .get(&(cid.clone(), comp.pins[1].name.clone()))
-                        .and_then(|ns| ns.iter().find_map(|n| net_voltage(n)))?;
+                        .and_then(|ns| ns.first())?;
+                    let is_driven = |net: &str| {
+                        ground_nets.contains(net)
+                            || net_driven_voltage.get(net).map(|v| !v.is_empty()).unwrap_or(false)
+                    };
+                    if !is_driven(n0) || !is_driven(n1) {
+                        return None;
+                    }
+                    let v0 = net_voltage(n0)?;
+                    let v1 = net_voltage(n1)?;
                     let dv = v0 - v1;
                     Some((dv * dv) / r_ohm)
                 });
@@ -5134,6 +5171,219 @@ fn run_senior_erc_checks(
             });
         }
     }
+
+    // ---- E17: 4-Pin Power MOSFET Kelvin-Source Separation Proof ----
+    // Flags 4-pin power MOSFETs (e.g. SiC/GaN/PowerPAK TO-247-4) where the Kelvin gate-drive
+    // source pin (`KS`/`KELVIN`/`KELVIN_S`) is accidentally shorted onto the high-current power
+    // source net (`S`/`SOURCE`/`SRC`), defeating low-inductance Kelvin return!
+    {
+        let mut checked_kelvin: Vec<String> = Vec::new();
+        let mut kelvin_viols: Vec<String> = Vec::new();
+        for cid in comp_order {
+            let comp = comp_map[cid];
+            if comp.pins.len() < 4 {
+                continue;
+            }
+            let ks_pins: Vec<&PinDecl> = comp
+                .pins
+                .iter()
+                .filter(|p| {
+                    let u = p.name.to_ascii_uppercase();
+                    u == "KS"
+                        || u == "KELVIN"
+                        || u == "KELVIN_S"
+                        || u == "S_KELVIN"
+                        || u == "KSOURCE"
+                        || u == "SS"
+                })
+                .collect();
+            let src_pins: Vec<&PinDecl> = comp
+                .pins
+                .iter()
+                .filter(|p| {
+                    let u = p.name.to_ascii_uppercase();
+                    u == "S" || u == "SOURCE" || u == "SRC" || u == "S_PWR" || u == "PS"
+                })
+                .collect();
+            if ks_pins.is_empty() || src_pins.is_empty() {
+                continue;
+            }
+            checked_kelvin.push(cid.clone());
+            for kp in &ks_pins {
+                let k_nets = pin_to_nets.get(&(cid.clone(), kp.name.clone()));
+                for sp in &src_pins {
+                    let s_nets = pin_to_nets.get(&(cid.clone(), sp.name.clone()));
+                    if let (Some(kn), Some(sn)) = (k_nets, s_nets) {
+                        for n in kn {
+                            if sn.contains(n) {
+                                kelvin_viols.push(format!("{cid}({}.{} == {}.{} on {n})", cid, kp.name, cid, sp.name));
+                                ir.diagnostics.push(
+                                    Diagnostic::error(
+                                        "E_ERC_KELVIN_SOURCE_SHORT",
+                                        "erc",
+                                        format!(
+                                            "4-pin MOSFET '{cid}' Kelvin-source pin '{}' is shorted to power-source pin '{}' on net '{}' (defeats gate-driver Kelvin return)",
+                                            kp.name, sp.name, n
+                                        ),
+                                        Some(comp.span.clone()),
+                                    )
+                                    .with_entities(vec![cid.clone(), n.clone()])
+                                    .with_suggestion(format!(
+                                        "Route '{cid}.{}' on a dedicated Kelvin return net directly to the gate-driver return pin, separate from power source '{n}'",
+                                        kp.name
+                                    )),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !checked_kelvin.is_empty() {
+            ir.evidence.push(EvidenceRecord {
+                check_id: "E17_kelvin_source_separation".to_string(),
+                status: if kelvin_viols.is_empty() {
+                    VerificationStatus::ExactlyChecked
+                } else {
+                    VerificationStatus::Violated
+                },
+                method: "exact_4pin_kelvin_source_net_separation_v3.8".to_string(),
+                tolerance_mm: None,
+                subjects: checked_kelvin.clone(),
+                details: if kelvin_viols.is_empty() {
+                    format!(
+                        "All {} 4-pin Kelvin-source MOSFET(s) have separated Kelvin and power-source nets",
+                        checked_kelvin.len()
+                    )
+                } else {
+                    format!("Kelvin-source short(s): {}", kelvin_viols.join("; "))
+                },
+                repair_suggestions: Vec::new(),
+            });
+        }
+    }
+
+    // ---- E18: Supply / Component Current Budget Proof (MNA DC Current vs `max_current` / `current_rating`) ----
+    {
+        let mut rated_i_comps: Vec<(&String, &ComponentDecl, f64)> = Vec::new();
+        for cid in comp_order {
+            let comp = comp_map[cid];
+            if let Some(imax_a) = parse_rating_amps(comp) {
+                rated_i_comps.push((cid, comp, imax_a));
+            }
+        }
+        if !rated_i_comps.is_empty() {
+            let sim = crate::domains::elec::spice::simulate_dc_and_rc(ir);
+            let mut viols: Vec<String> = Vec::new();
+            let mut subjects: Vec<String> = Vec::new();
+            for (cid, comp, imax_a) in &rated_i_comps {
+                subjects.push((*cid).clone());
+                // Measure current either directly from component MNA branch OR total current leaving its `power_out` rail(s)
+                let mut i_meas_a = sim
+                    .branches
+                    .iter()
+                    .find(|b| b.component == **cid)
+                    .map(|b| (b.current_ma / 1000.0).abs())
+                    .unwrap_or(0.0);
+
+                // For supply drivers (`power_out` pins), sum total DC current drawn out of each driven rail!
+                let mut driven_nets: BTreeSet<String> = BTreeSet::new();
+                for p in &comp.pins {
+                    if p.role == PinRole::PowerOut {
+                        if let Some(ns) = pin_to_nets.get(&((*cid).clone(), p.name.clone())) {
+                            for n in ns {
+                                if !ground_nets.contains(n) {
+                                    driven_nets.insert(n.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+                if !driven_nets.is_empty() {
+                    let mut rail_draw_a = 0.0_f64;
+                    for br in &sim.branches {
+                        if driven_nets.contains(&br.net_a) && !driven_nets.contains(&br.net_b) && br.current_ma > 0.0 {
+                            rail_draw_a += br.current_ma / 1000.0;
+                        } else if driven_nets.contains(&br.net_b) && !driven_nets.contains(&br.net_a) && br.current_ma < 0.0 {
+                            rail_draw_a += (-br.current_ma) / 1000.0;
+                        }
+                    }
+                    i_meas_a = i_meas_a.max(rail_draw_a);
+                }
+
+                if i_meas_a > *imax_a + 1e-4 {
+                    viols.push(format!("{cid}({i_meas_a:.2}A > {imax_a:.2}A)"));
+                    ir.diagnostics.push(
+                        Diagnostic::error(
+                            "E_ERC_OVERCURRENT",
+                            "erc",
+                            format!(
+                                "Component/supply '{cid}' ({}) carries {:.2}A DC load, exceeding rated current limit {:.2}A",
+                                comp.value, i_meas_a, imax_a
+                            ),
+                            Some(comp.span.clone()),
+                        )
+                        .with_entities(vec![(*cid).clone()])
+                        .with_measurement((i_meas_a * 100.0).round() / 100.0, *imax_a, "A")
+                        .with_suggestion(format!(
+                            "Increase '{cid}' current rating above {:.2}A or reduce downstream DC load current",
+                            i_meas_a
+                        )),
+                    );
+                }
+            }
+            ir.evidence.push(EvidenceRecord {
+                check_id: "E18_supply_current_budget".to_string(),
+                status: if viols.is_empty() {
+                    VerificationStatus::ExactlyChecked
+                } else {
+                    VerificationStatus::Violated
+                },
+                method: "mna_dc_supply_current_budget_v3.8".to_string(),
+                tolerance_mm: None,
+                subjects,
+                details: if viols.is_empty() {
+                    format!(
+                        "All {} current-rated component(s)/supply rail(s) within DC current budget",
+                        rated_i_comps.len()
+                    )
+                } else {
+                    format!("Overcurrent violation(s): {}", viols.join("; "))
+                },
+                repair_suggestions: Vec::new(),
+            });
+        }
+    }
+}
+
+fn parse_rating_amps(comp: &ComponentDecl) -> Option<f64> {
+    for (k, v) in &comp.props {
+        let kl = k.to_ascii_lowercase();
+        if matches!(
+            kl.as_str(),
+            "max_current" | "current_rating" | "rated_current" | "i_max" | "imax" | "ampacity" | "current_limit"
+        ) {
+            let t = v.trim();
+            if let Some(ma) = t.strip_suffix("mA").or_else(|| t.strip_suffix("ma")) {
+                if let Ok(n) = ma.trim().parse::<f64>() {
+                    if n > 0.0 {
+                        return Some(n * 1e-3);
+                    }
+                }
+            } else if let Some(a) = t.strip_suffix('A').or_else(|| t.strip_suffix('a')) {
+                if let Ok(n) = a.trim().parse::<f64>() {
+                    if n > 0.0 {
+                        return Some(n);
+                    }
+                }
+            } else if let Ok(n) = t.parse::<f64>() {
+                if n > 0.0 {
+                    return Some(n);
+                }
+            }
+        }
+    }
+    None
 }
 
 fn is_capacitor_comp(comp: &ComponentDecl) -> bool {
@@ -5205,17 +5455,19 @@ fn is_active_ic_comp(comp: &ComponentDecl) -> bool {
 
 fn is_i2c_signal_net(name: &str) -> bool {
     let u = name.to_uppercase();
-    if u.contains("_CS") || u.starts_with("AUX_") || u.contains("_EN") {
+    if u.contains("_CS") || u.starts_with("AUX_") || u.contains("_EN") || u.contains("SPI") {
         return false;
     }
-    u == "SDA"
-        || u == "SCL"
-        || u.starts_with("SDA")
-        || u.starts_with("SCL")
-        || u.ends_with("_SDA")
-        || u.ends_with("_SCL")
-        || u.contains("I2C_SDA")
-        || u.contains("I2C_SCL")
+    // Strict token-boundary matching so SPI `SCLK` never false-positives as I2C `SCL`!
+    u.split(|c: char| !c.is_ascii_alphanumeric()).any(|tok| {
+        if tok == "SDA" || tok == "SCL" {
+            return true;
+        }
+        if let Some(rest) = tok.strip_prefix("SDA").or_else(|| tok.strip_prefix("SCL")) {
+            return !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit());
+        }
+        false
+    })
 }
 
 fn extract_cap_voltage_rating(value: &str) -> Option<f64> {

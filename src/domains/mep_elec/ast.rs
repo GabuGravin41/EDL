@@ -43,6 +43,7 @@ pub struct PanelDecl {
     pub id: String,
     pub mount: WallMountSpec,
     pub main_breaker: Quantity,
+    pub cable: Option<Quantity>,
     pub height: Quantity,
     pub span: Span,
 }

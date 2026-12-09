@@ -999,6 +999,7 @@ fn export_kicad_sheet_inner(
     let sheet_extra_libs = collect_extra_symbol_libs(ir);
     let mut verbatim_entities: BTreeMap<String, String> = BTreeMap::new();
     let mut verbatim_raw_cache: BTreeMap<String, String> = BTreeMap::new();
+    let mut verbatim_hidden_pins: BTreeMap<String, Vec<(String, f64, f64, bool)>> = BTreeMap::new();
     let mut kicad_power_out_pins: std::collections::BTreeSet<(String, String)> =
         std::collections::BTreeSet::new();
     let mut kicad_power_in_pins: std::collections::BTreeSet<(String, String)> =
@@ -1055,6 +1056,28 @@ fn export_kicad_sheet_inner(
                     }) {
                         let _ = raw;
                         verbatim_entities.insert(ent.id.clone(), lid.clone());
+                        // Track hidden pins on verbatim KiCad symbols (e.g. third-party vendor libs with
+                        // hidden `passive` NC pins) so we emit `(pin ...)` + `(no_connect ...)` for 0 ERC errors!
+                        let mut hidden_entries: Vec<(String, f64, f64, bool)> = Vec::new();
+                        for hp in ksym.pins.iter().filter(|p| (p.unit == 0 || p.unit == u) && p.hide) {
+                            let wp = crate::domains::elec::kicad_sym::local_to_world(
+                                orig.x, orig.y, hp.x, hp.y, *orient_deg, mir,
+                            );
+                            let name_up = hp.name.to_ascii_uppercase();
+                            let needs_nc = hp.etype != "no_connect"
+                                && hp.etype != "power_in"
+                                && hp.etype != "power_out"
+                                && (name_up == "NC"
+                                    || name_up == "DNC"
+                                    || name_up == "~"
+                                    || name_up.starts_with("NC_")
+                                    || name_up.ends_with("_NC")
+                                    || hp.etype == "passive");
+                            hidden_entries.push((hp.number.clone(), wp.x, wp.y, needs_nc));
+                        }
+                        if !hidden_entries.is_empty() {
+                            verbatim_hidden_pins.insert(ent.id.clone(), hidden_entries);
+                        }
                         for sp in &sys_pins {
                             if sp.etype == "power_out" {
                                 kicad_power_out_pins.insert((ent.id.clone(), sp.number.clone()));
@@ -1593,10 +1616,10 @@ fn export_kicad_sheet_inner(
         } else if is_horizontal_2pin {
             (
                 cx,
-                body_rect.min_y - 2.2,
+                body_rect.min_y - 2.8,
                 "",
                 cx,
-                body_rect.max_y + 2.2,
+                body_rect.max_y + 2.8,
                 "",
             )
         } else {
@@ -1661,6 +1684,12 @@ fn export_kicad_sheet_inner(
             let pu = det_uuid("pin", &format!("{}.{}", ent.id, code));
             let _ = writeln!(out, "    (pin \"{}\" (uuid \"{pu}\"))", escape_sexpr(&code));
         }
+        if let Some(hlist) = verbatim_hidden_pins.get(&ent.id) {
+            for (hcode, _, _, _) in hlist {
+                let pu = det_uuid("pin", &format!("{}.{}", ent.id, hcode));
+                let _ = writeln!(out, "    (pin \"{}\" (uuid \"{pu}\"))", escape_sexpr(hcode));
+            }
+        }
         let _ = writeln!(out, "    (instances");
         let _ = writeln!(out, "      (project \"{}\"", escape_sexpr(&ir.project.name));
         let _ = writeln!(
@@ -1674,16 +1703,35 @@ fn export_kicad_sheet_inner(
     }
 
     // 2b. Explicit No-Connect markers (prevents KiCad ERC pin_not_connected errors!)
+    let mut emitted_nc_pts: BTreeSet<(i64, i64)> = BTreeSet::new();
     for ent in &sheet_entities {
         if let EntityGeometryIr::Component { pins, .. } = &ent.geometry {
             for p in pins.iter().filter(|p| p.no_connect) {
                 let code = p.pin_code.clone().unwrap_or_else(|| p.number.to_string());
-                let ncu = det_uuid("nc", &format!("{}.{}", ent.id, code));
-                let _ = writeln!(
-                    out,
-                    "  (no_connect (at {:.2} {:.2}) (uuid \"{ncu}\"))",
-                    p.tip_point.x, p.tip_point.y
-                );
+                let key = ((p.tip_point.x * 100.0).round() as i64, (p.tip_point.y * 100.0).round() as i64);
+                if emitted_nc_pts.insert(key) {
+                    let ncu = det_uuid("nc", &format!("{}.{}", ent.id, code));
+                    let _ = writeln!(
+                        out,
+                        "  (no_connect (at {:.2} {:.2}) (uuid \"{ncu}\"))",
+                        p.tip_point.x, p.tip_point.y
+                    );
+                }
+            }
+            if let Some(hlist) = verbatim_hidden_pins.get(&ent.id) {
+                for (hcode, hx, hy, needs_nc) in hlist {
+                    if *needs_nc {
+                        let key = ((*hx * 100.0).round() as i64, (*hy * 100.0).round() as i64);
+                        if emitted_nc_pts.insert(key) {
+                            let ncu = det_uuid("nc_hidden", &format!("{}.{}", ent.id, hcode));
+                            let _ = writeln!(
+                                out,
+                                "  (no_connect (at {:.2} {:.2}) (uuid \"{ncu}\"))",
+                                hx, hy
+                            );
+                        }
+                    }
+                }
             }
         }
     }

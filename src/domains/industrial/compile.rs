@@ -115,6 +115,131 @@ fn qty_or_str(node: &ExtNode, key: &str) -> String {
     }
 }
 
+/// Parse an ampere rating like `"32A"`, `"18A"`, `"10-16A"` (takes upper bound `16.0`), `"40"`.
+fn parse_amps_rating(raw: &str) -> Option<f64> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let up = s.to_ascii_uppercase();
+    if up.ends_with("KW") || up.ends_with("HP") || up.ends_with("W") || up.ends_with("V") {
+        return None;
+    }
+    let body = up.trim_end_matches('A').trim();
+    // Range like "10-16" -> use upper setting (16.0)
+    let target = body.rsplit('-').next().unwrap_or(body).trim();
+    target.parse::<f64>().ok().filter(|v| *v > 0.0)
+}
+
+/// Parse motor power in Watts from strings like `"7.5kW"`, `"15kW"`, `"5500W"`, `"10HP"`.
+fn parse_power_watts(raw: &str) -> Option<f64> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let up = s.to_ascii_uppercase();
+    if let Some(n) = up.strip_suffix("KW") {
+        n.trim().parse::<f64>().ok().filter(|v| *v > 0.0).map(|v| v * 1000.0)
+    } else if let Some(n) = up.strip_suffix("HP") {
+        n.trim().parse::<f64>().ok().filter(|v| *v > 0.0).map(|v| v * 745.7)
+    } else if let Some(n) = up.strip_suffix('W') {
+        n.trim().parse::<f64>().ok().filter(|v| *v > 0.0)
+    } else {
+        None
+    }
+}
+
+/// Parse supply voltage & 3-phase flag from e.g. `"400V 3Ph 50Hz"` or `"230V 1Ph 50Hz"`.
+fn parse_supply_spec(raw: &str) -> (f64, bool) {
+    let up = raw.to_ascii_uppercase();
+    let is_1p = up.contains("1PH") || up.contains("1P") || up.contains("SINGLE");
+    let mut voltage = if is_1p { 230.0 } else { 400.0 };
+    for tok in up.split_whitespace() {
+        if let Some(vstr) = tok.strip_suffix('V') {
+            if let Ok(v) = vstr.parse::<f64>() {
+                if v >= 24.0 && v <= 35000.0 {
+                    voltage = v;
+                    break;
+                }
+            }
+        }
+    }
+    (voltage, !is_1p)
+}
+
+fn parse_ind_cable_area_mm2(label: &str) -> Option<f64> {
+    let s = label.trim();
+    for (idx, ch) in s.char_indices() {
+        if (ch == 'x' || ch == 'X' || ch == '×') && idx > 0 {
+            if s[..idx].chars().last().unwrap_or(' ').is_ascii_digit() {
+                let rest = &s[idx + ch.len_utf8()..];
+                let end = rest
+                    .char_indices()
+                    .take_while(|(_, c)| c.is_ascii_digit() || *c == '.')
+                    .last()
+                    .map(|(i, c)| i + c.len_utf8())
+                    .unwrap_or(0);
+                if end > 0 {
+                    if let Ok(v) = rest[..end].parse::<f64>() {
+                        if v > 0.0 {
+                            return Some(v);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let low = s.to_ascii_lowercase().replace('²', "2");
+    if let Some(pos) = low.find("mm2") {
+        let pre = low[..pos].trim_end();
+        let num: String = pre
+            .chars()
+            .rev()
+            .take_while(|c| c.is_ascii_digit() || *c == '.')
+            .collect::<String>()
+            .chars()
+            .rev()
+            .collect();
+        if let Ok(v) = num.parse::<f64>() {
+            if v > 0.0 {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+fn iec_motor_cable_ampacity_a(cable_label: &str, area_mm2: f64, three_phase: bool) -> f64 {
+    let table: &[(f64, f64)] = if three_phase {
+        &[
+            (1.0, 12.0), (1.5, 15.5), (2.5, 21.0), (4.0, 28.0), (6.0, 36.0),
+            (10.0, 50.0), (16.0, 68.0), (25.0, 89.0), (35.0, 110.0), (50.0, 134.0),
+            (70.0, 171.0), (95.0, 207.0), (120.0, 239.0), (150.0, 275.0),
+        ]
+    } else {
+        &[
+            (1.0, 13.5), (1.5, 17.5), (2.5, 24.0), (4.0, 32.0), (6.0, 41.0),
+            (10.0, 57.0), (16.0, 76.0), (25.0, 101.0), (35.0, 125.0), (50.0, 151.0),
+        ]
+    };
+    let is_al = cable_label
+        .to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|t| t == "al" || t == "aluminum" || t == "aluminium");
+    let mat = if is_al { 0.78 } else { 1.0 };
+    if area_mm2 <= table[0].0 {
+        return table[0].1 * (area_mm2 / table[0].0) * mat;
+    }
+    for win in table.windows(2) {
+        if area_mm2 <= win[1].0 {
+            let t = (area_mm2 - win[0].0) / (win[1].0 - win[0].0);
+            return (win[0].1 + t * (win[1].1 - win[0].1)) * mat;
+        }
+    }
+    let &(sl, il) = table.last().unwrap();
+    il * (area_mm2 / sl).powf(0.62) * mat
+}
+
 pub fn compile_industrial(project: &ProjectAst) -> CanonicalIr {
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
     let mut evidence: Vec<EvidenceRecord> = Vec::new();
@@ -217,6 +342,7 @@ pub fn compile_industrial(project: &ProjectAst) -> CanonicalIr {
         star_delta: None,
         load_motor: String::new(),
     };
+    let mut main_circuit_cable: Option<(String, f64)> = None;
     if let Some(mc) = tree.children_of("main_circuit").next() {
         if let Some(b) = mc.prop("bus") {
             let v = list_of_strings(b);
@@ -248,6 +374,16 @@ pub fn compile_industrial(project: &ProjectAst) -> CanonicalIr {
         }
         if let Some(m) = mc.ident("load") {
             main_circuit.load_motor = m.to_string();
+        }
+        let mc_cable_str = qty_or_str(mc, "cable");
+        let mc_area = mc.num("area_mm2").or_else(|| parse_ind_cable_area_mm2(&mc_cable_str));
+        if let Some(area) = mc_area {
+            let lbl = if mc_cable_str.is_empty() {
+                format!("Cu {area}mm2")
+            } else {
+                mc_cable_str
+            };
+            main_circuit_cable = Some((lbl, area));
         }
     }
 
@@ -375,7 +511,22 @@ pub fn compile_industrial(project: &ProjectAst) -> CanonicalIr {
         }
     }
 
-    // 5. Formal Safety Verification (`I1`, `I2`, `I3`, `I4`)
+    // Guard against vacuous passes on empty industrial_control blocks
+    let ind_incomplete = devices.is_empty() || rungs.is_empty();
+    if ind_incomplete {
+        diagnostics.push(Diagnostic::error(
+            "E_IND_EMPTY_DESIGN",
+            "industrial",
+            format!(
+                "Incomplete industrial_control block (devices={}, rungs={}); cannot pass safety verification vacuously",
+                devices.len(),
+                rungs.len()
+            ),
+            Some(tree.span.clone()),
+        ));
+    }
+
+    // 5. Formal Safety Verification (`I1`, `I2`, `I3`, `I4`, `I5`)
     // Collect all pushbuttons + master trip devices + coils for exhaustive Boolean simulation
     let mut interlock_pairs: Vec<(String, String, Span)> = Vec::new();
     let mut estop_devs: Vec<(String, Span)> = Vec::new();
@@ -514,7 +665,9 @@ pub fn compile_industrial(project: &ProjectAst) -> CanonicalIr {
     }
     evidence.push(EvidenceRecord {
         check_id: "I1_mutual_interlock".to_string(),
-        status: if interlock_violations.is_empty() {
+        status: if ind_incomplete {
+            VerificationStatus::Unverified
+        } else if interlock_violations.is_empty() {
             VerificationStatus::FormallyChecked
         } else {
             VerificationStatus::Violated
@@ -556,7 +709,9 @@ pub fn compile_industrial(project: &ProjectAst) -> CanonicalIr {
     }
     evidence.push(EvidenceRecord {
         check_id: "I2_estop_overload_authority".to_string(),
-        status: if trip_missing.is_empty() {
+        status: if ind_incomplete {
+            VerificationStatus::Unverified
+        } else if trip_missing.is_empty() {
             VerificationStatus::FormallyChecked
         } else {
             VerificationStatus::Violated
@@ -587,7 +742,9 @@ pub fn compile_industrial(project: &ProjectAst) -> CanonicalIr {
     }
     evidence.push(EvidenceRecord {
         check_id: "I3_coil_contact_cross_ref".to_string(),
-        status: if missing_refs.is_empty() {
+        status: if ind_incomplete {
+            VerificationStatus::Unverified
+        } else if missing_refs.is_empty() {
             VerificationStatus::ExactlyChecked
         } else {
             VerificationStatus::Violated
@@ -626,7 +783,9 @@ pub fn compile_industrial(project: &ProjectAst) -> CanonicalIr {
     }
     evidence.push(EvidenceRecord {
         check_id: "I4_phase_reversal_integrity".to_string(),
-        status: if rev_errors.is_empty() {
+        status: if ind_incomplete {
+            VerificationStatus::Unverified
+        } else if rev_errors.is_empty() {
             VerificationStatus::ExactlyChecked
         } else {
             VerificationStatus::Violated
@@ -641,6 +800,135 @@ pub fn compile_industrial(project: &ProjectAst) -> CanonicalIr {
         },
         repair_suggestions: Vec::new(),
     });
+
+    // I5: Main Power Circuit Electrical Sizing (Motor FLA vs MCB / Overload / Contactor / Cable!)
+    if !main_circuit.load_motor.is_empty() {
+        let mut i5_errs: Vec<String> = Vec::new();
+        let mut i5_subjects: Vec<String> = vec![main_circuit.load_motor.clone()];
+        let (v_supply, is_3p) = parse_supply_spec(&supply_power);
+        let motor_fla_a = devices
+            .get(&main_circuit.load_motor)
+            .and_then(|m| parse_power_watts(&m.rating))
+            .map(|pw| {
+                if is_3p {
+                    pw / (3.0_f64.sqrt() * v_supply * 0.78)
+                } else {
+                    pw / (v_supply * 0.80)
+                }
+            });
+        let mut series_ids: Vec<String> = main_circuit.stages.clone();
+        if let Some((ref f, ref r)) = main_circuit.reversing_pair {
+            series_ids.push(f.clone());
+            series_ids.push(r.clone());
+        }
+        if let Some((ref s, ref d)) = main_circuit.star_delta {
+            series_ids.push(s.clone());
+            series_ids.push(d.clone());
+        }
+        let mut max_breaker_a: Option<(String, f64)> = None;
+        for sid in &series_ids {
+            if let Some(dev) = devices.get(sid) {
+                if let Some(rat_a) = parse_amps_rating(&dev.rating) {
+                    i5_subjects.push(sid.clone());
+                    if dev.kind == "breaker" {
+                        if max_breaker_a.as_ref().map(|(_, a)| rat_a > *a).unwrap_or(true) {
+                            max_breaker_a = Some((sid.clone(), rat_a));
+                        }
+                    }
+                    if let Some(fla) = motor_fla_a {
+                        let min_req = if dev.kind == "overload" { fla * 0.95 } else { fla };
+                        if rat_a + 1e-3 < min_req {
+                            let code = match dev.kind.as_str() {
+                                "breaker" => "E_IND_UNDERSIZED_BREAKER",
+                                "overload" => "E_IND_UNDERSIZED_OVERLOAD",
+                                _ => "E_IND_UNDERSIZED_CONTACTOR",
+                            };
+                            i5_errs.push(format!("{sid}({rat_a:.1}A < FLA {fla:.1}A)"));
+                            diagnostics.push(
+                                Diagnostic::error(
+                                    code,
+                                    "protection",
+                                    format!(
+                                        "{} '{}' rating {:.1}A is below motor '{}' full-load current FLA={:.1}A ({} at {:.0}V)",
+                                        dev.kind,
+                                        sid,
+                                        rat_a,
+                                        main_circuit.load_motor,
+                                        fla,
+                                        devices[&main_circuit.load_motor].rating,
+                                        v_supply
+                                    ),
+                                    Some(tree.span.clone()),
+                                )
+                                .with_entities(vec![sid.clone(), main_circuit.load_motor.clone()])
+                                .with_measurement(rat_a, fla, "A"),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        if let Some((ref clbl, area_mm2)) = main_circuit_cable {
+            let iz = iec_motor_cable_ampacity_a(clbl, area_mm2, is_3p);
+            if let Some((ref bid, br_a)) = max_breaker_a {
+                if br_a > iz + 1e-3 {
+                    i5_errs.push(format!("cable {clbl} Iz={iz:.1}A < breaker {bid}({br_a:.0}A)"));
+                    diagnostics.push(
+                        Diagnostic::error(
+                            "E_IND_CABLE_UNDERSIZED",
+                            "protection",
+                            format!(
+                                "Main power cable '{}' ({:.1}mm², Iz={:.1}A) is undersized for breaker '{}' ({:.0}A)",
+                                clbl, area_mm2, iz, bid, br_a
+                            ),
+                            Some(tree.span.clone()),
+                        )
+                        .with_entities(vec![bid.clone()]),
+                    );
+                }
+            }
+            if let Some(fla) = motor_fla_a {
+                if fla > iz + 1e-3 {
+                    i5_errs.push(format!("cable {clbl} Iz={iz:.1}A < motor FLA {fla:.1}A"));
+                    diagnostics.push(
+                        Diagnostic::error(
+                            "E_IND_CABLE_UNDERSIZED",
+                            "protection",
+                            format!(
+                                "Main power cable '{}' ({:.1}mm², Iz={:.1}A) is undersized for motor '{}' FLA={:.1}A",
+                                clbl, area_mm2, iz, main_circuit.load_motor, fla
+                            ),
+                            Some(tree.span.clone()),
+                        )
+                        .with_entities(vec![main_circuit.load_motor.clone()]),
+                    );
+                }
+            }
+        }
+        if !i5_errs.is_empty() || motor_fla_a.is_some() {
+            evidence.push(EvidenceRecord {
+                check_id: "I5_power_circuit_sizing".to_string(),
+                status: if i5_errs.is_empty() {
+                    VerificationStatus::ExactlyChecked
+                } else {
+                    VerificationStatus::Violated
+                },
+                method: "iec60947_motor_fla_protection_sizing_v3.8".to_string(),
+                tolerance_mm: None,
+                subjects: i5_subjects,
+                details: if i5_errs.is_empty() {
+                    format!(
+                        "Main motor circuit protection & cable ratings match motor '{}' FLA={:.1}A",
+                        main_circuit.load_motor,
+                        motor_fla_a.unwrap_or(0.0)
+                    )
+                } else {
+                    format!("Power circuit sizing violations: {}", i5_errs.join("; "))
+                },
+                repair_suggestions: Vec::new(),
+            });
+        }
+    }
 
     let model = IndustrialModel {
         title: title.clone(),

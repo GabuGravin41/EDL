@@ -146,7 +146,7 @@ pub fn compile_building_electrical(project: &ProjectAst, ir: &mut CanonicalIr) {
 
     let mut all_devices: Vec<ResolvedDevice> = Vec::new();
     let mut device_map: BTreeMap<String, usize> = BTreeMap::new();
-    let mut panels_main_a: BTreeMap<String, (f64, crate::core::span::Span)> = BTreeMap::new();
+    let mut panels_main_a: BTreeMap<String, (f64, Option<f64>, crate::core::span::Span)> = BTreeMap::new();
     let mut all_circuits: Vec<MepCircuitIr> = Vec::new();
     let mut all_wires: Vec<MepWireRunIr> = Vec::new();
     let mut circuit_spans: BTreeMap<String, crate::core::span::Span> = BTreeMap::new();
@@ -156,13 +156,28 @@ pub fn compile_building_electrical(project: &ProjectAst, ir: &mut CanonicalIr) {
         let supply_v = inst.supply_v.to_volts().unwrap_or(230.0);
         let ceiling_h_mm = inst.ceiling_height.to_mm().unwrap_or(2700.0);
 
+        if inst.panels.is_empty() || inst.breakers.is_empty() {
+            ir.diagnostics.push(Diagnostic::error(
+                "E_MEP_EMPTY_INSTALLATION",
+                "mep.elec",
+                format!(
+                    "Incomplete building_electrical '{}' (panels={}, breakers={}); cannot pass IEC 60364 verification vacuously",
+                    inst.name,
+                    inst.panels.len(),
+                    inst.breakers.len()
+                ),
+                Some(inst.span.clone()),
+            ));
+        }
+
         // 2a. Panels
         for p in &inst.panels {
             let main_a = p.main_breaker.to_amps().unwrap_or(63.0);
+            let main_cable_mm2 = p.cable.and_then(|q| q.to_mm2().ok());
             let h_mm = p.height.to_mm().unwrap_or(1500.0);
             match resolve_mount(&p.mount, None, &rooms, &doors) {
                 Ok((room, pos, facing)) => {
-                    panels_main_a.insert(p.id.clone(), (main_a, p.span.clone()));
+                    panels_main_a.insert(p.id.clone(), (main_a, main_cable_mm2, p.span.clone()));
                     let idx = all_devices.len();
                     device_map.insert(p.id.clone(), idx);
                     all_devices.push(ResolvedDevice {
@@ -335,8 +350,25 @@ pub fn compile_building_electrical(project: &ProjectAst, ir: &mut CanonicalIr) {
                 .collect();
 
             let total_load_w: f64 = members.iter().map(|d| d.load_w).sum();
-            let design_current_a = if supply_v > 0.0 {
-                total_load_w / supply_v
+            let is_three_phase = br.phase.as_deref() == Some("3P");
+            let eff_voltage_v = if is_three_phase {
+                if supply_v < 300.0 {
+                    supply_v * 3.0_f64.sqrt()
+                } else {
+                    supply_v
+                }
+            } else if supply_v > 300.0 {
+                // Single-phase branch circuit on a 400V 3-phase supply uses phase-to-neutral voltage (~230V)!
+                supply_v / 3.0_f64.sqrt()
+            } else {
+                supply_v
+            };
+            let design_current_a = if eff_voltage_v > 0.0 {
+                if is_three_phase {
+                    total_load_w / (3.0_f64.sqrt() * eff_voltage_v)
+                } else {
+                    total_load_w / eff_voltage_v
+                }
             } else {
                 0.0
             };
@@ -390,10 +422,11 @@ pub fn compile_building_electrical(project: &ProjectAst, ir: &mut CanonicalIr) {
             }
 
             let run_length_m = total_run_mm / 1000.0;
-            // Exact single-phase copper voltage drop: dV% = (2 * rho * L * I) / (A * V) * 100
-            let voltage_drop_pct = if cable_mm2 > 0.0 && supply_v > 0.0 {
-                (2.0 * COPPER_RESISTIVITY_OHM_MM2_PER_M * run_length_m * design_current_a
-                    / (cable_mm2 * supply_v))
+            // Exact copper voltage drop: 2*rho*L*I/(A*V) for 1P, sqrt(3)*rho*L*I/(A*V_L) for 3P
+            let phase_factor = if is_three_phase { 3.0_f64.sqrt() } else { 2.0 };
+            let voltage_drop_pct = if cable_mm2 > 0.0 && eff_voltage_v > 0.0 {
+                (phase_factor * COPPER_RESISTIVITY_OHM_MM2_PER_M * run_length_m * design_current_a
+                    / (cable_mm2 * eff_voltage_v))
                     * 100.0
             } else {
                 0.0
@@ -403,7 +436,7 @@ pub fn compile_building_electrical(project: &ProjectAst, ir: &mut CanonicalIr) {
                 id: br.id.clone(),
                 kind: br.kind.clone(),
                 panel_id: br.from_panel.clone(),
-                supply_v,
+                supply_v: round2(eff_voltage_v),
                 rating_a,
                 cable_mm2,
                 phase: br.phase.clone(),
@@ -416,6 +449,27 @@ pub fn compile_building_electrical(project: &ProjectAst, ir: &mut CanonicalIr) {
                 voltage_drop_pct: round2(voltage_drop_pct),
                 status: "OK".to_string(),
             });
+        }
+    }
+
+    // 2e-bis. Guard against orphan devices referencing undeclared circuits (prevents silently dropped loads!)
+    for d in &all_devices {
+        if let Some(ref cid) = d.circuit {
+            if !circuit_spans.contains_key(cid) {
+                ir.diagnostics.push(
+                    Diagnostic::error(
+                        "E_MEP_UNKNOWN_CIRCUIT",
+                        "mep.elec",
+                        format!(
+                            "{} '{}' references undeclared breaker circuit '{}' (load {:.0}W would be unaccounted for)",
+                            d.device_kind, d.id, cid, d.load_w
+                        ),
+                        Some(d.span.clone()),
+                    )
+                    .with_entities(vec![d.id.clone(), cid.clone()])
+                    .with_suggestion(format!("Declare `breaker {cid}: ...` or assign '{}' to an existing breaker", d.id)),
+                );
+            }
         }
     }
 
@@ -488,7 +542,7 @@ pub fn compile_building_electrical(project: &ProjectAst, ir: &mut CanonicalIr) {
 
     // 4. Execute Building Electrical Verification Rules (M1..M6)
     // Run all declared MEP rules, or default to running all 6 IEC 60364 / NEC safety checks automatically!
-    let mut run_m1 = false;
+    let mut has_mep_rules = false;
     let mut run_m2 = false;
     let mut run_m3 = false;
     let mut run_m4 = false;
@@ -496,17 +550,31 @@ pub fn compile_building_electrical(project: &ProjectAst, ir: &mut CanonicalIr) {
     let mut run_m6 = false;
     for r in &project.verifications {
         match r {
-            VerifyRule::BreakerLoadOk { .. } => run_m1 = true,
-            VerifyRule::VoltageDropOk { .. } => run_m2 = true,
-            VerifyRule::WetZoneClearance { .. } => run_m3 = true,
-            VerifyRule::SwitchAccessible { .. } => run_m4 = true,
-            VerifyRule::ElectricalDeviceClear { .. } => run_m5 = true,
-            VerifyRule::WetCircuitsRcdProtected { .. } => run_m6 = true,
+            VerifyRule::BreakerLoadOk { .. } => has_mep_rules = true,
+            VerifyRule::VoltageDropOk { .. } => {
+                has_mep_rules = true;
+                run_m2 = true;
+            }
+            VerifyRule::WetZoneClearance { .. } => {
+                has_mep_rules = true;
+                run_m3 = true;
+            }
+            VerifyRule::SwitchAccessible { .. } => {
+                has_mep_rules = true;
+                run_m4 = true;
+            }
+            VerifyRule::ElectricalDeviceClear { .. } => {
+                has_mep_rules = true;
+                run_m5 = true;
+            }
+            VerifyRule::WetCircuitsRcdProtected { .. } => {
+                has_mep_rules = true;
+                run_m6 = true;
+            }
             _ => {}
         }
     }
-    if !(run_m1 || run_m2 || run_m3 || run_m4 || run_m5 || run_m6) {
-        run_m1 = true;
+    if !has_mep_rules {
         run_m2 = true;
         run_m3 = true;
         run_m4 = true;
@@ -514,12 +582,38 @@ pub fn compile_building_electrical(project: &ProjectAst, ir: &mut CanonicalIr) {
         run_m6 = true;
     }
 
-    // M1: Breaker Load Capacity (80% continuous load rule + Main DB capacity)
-    if run_m1 {
+    // M1: Strict Physics — Breaker Load Capacity (80% continuous load + Ib <= In <= Iz cable ampacity
+    // + Main DB capacity & selectivity) ALWAYS runs and is NEVER silently disabled!
+    {
         let mut viols = 0usize;
-        let mut panel_loads_a: BTreeMap<String, f64> = BTreeMap::new();
+        let mut panel_loads_1p_a: BTreeMap<String, f64> = BTreeMap::new();
+        let mut panel_loads_3p_a: BTreeMap<String, [f64; 3]> = BTreeMap::new();
+        let mut panel_has_phases: BTreeSet<String> = BTreeSet::new();
         for c in &mut all_circuits {
-            *panel_loads_a.entry(c.panel_id.clone()).or_insert(0.0) += c.design_current_a;
+            match c.phase.as_deref() {
+                Some("L1") => {
+                    panel_has_phases.insert(c.panel_id.clone());
+                    panel_loads_3p_a.entry(c.panel_id.clone()).or_insert([0.0; 3])[0] += c.design_current_a;
+                }
+                Some("L2") => {
+                    panel_has_phases.insert(c.panel_id.clone());
+                    panel_loads_3p_a.entry(c.panel_id.clone()).or_insert([0.0; 3])[1] += c.design_current_a;
+                }
+                Some("L3") => {
+                    panel_has_phases.insert(c.panel_id.clone());
+                    panel_loads_3p_a.entry(c.panel_id.clone()).or_insert([0.0; 3])[2] += c.design_current_a;
+                }
+                Some("3P") => {
+                    panel_has_phases.insert(c.panel_id.clone());
+                    let ph = panel_loads_3p_a.entry(c.panel_id.clone()).or_insert([0.0; 3]);
+                    ph[0] += c.design_current_a;
+                    ph[1] += c.design_current_a;
+                    ph[2] += c.design_current_a;
+                }
+                _ => {
+                    *panel_loads_1p_a.entry(c.panel_id.clone()).or_insert(0.0) += c.design_current_a;
+                }
+            }
             let max_cont = c.rating_a * 0.80;
             if c.design_current_a > max_cont + 1e-4 {
                 viols += 1;
@@ -542,9 +636,9 @@ pub fn compile_building_electrical(project: &ProjectAst, ir: &mut CanonicalIr) {
                     )),
                 );
             }
-            // IEC 60364-5-52 cable ampacity coordination: breaker rating In <= cable Iz (Cu PVC/XLPE in conduit)
+            // IEC 60364-5-52 cable ampacity coordination: Ib <= In <= Iz (Cu PVC/XLPE in conduit)
             let iz_a = iec_copper_ampacity_a(c.cable_mm2, c.phase.as_deref() == Some("3P"));
-            if c.rating_a > iz_a + 1e-4 {
+            if c.rating_a > iz_a + 1e-4 || c.design_current_a > iz_a + 1e-4 {
                 c.status = "CABLE_UNDERSIZED".to_string();
                 viols += 1;
                 ir.diagnostics.push(
@@ -552,40 +646,105 @@ pub fn compile_building_electrical(project: &ProjectAst, ir: &mut CanonicalIr) {
                         "E_MEP_CABLE_UNDERSIZED",
                         "mep.elec",
                         format!(
-                            "Circuit '{}' breaker {:.0}A exceeds {:.1}mm² copper cable ampacity ({:.1}A, IEC 60364-5-52)",
-                            c.id, c.rating_a, c.cable_mm2, iz_a
+                            "Circuit '{}' breaker {:.0}A / load {:.2}A exceeds {:.1}mm² copper cable ampacity ({:.1}A, IEC 60364-5-52)",
+                            c.id, c.rating_a, c.design_current_a, c.cable_mm2, iz_a
                         ),
                         circuit_spans.get(&c.id).cloned(),
                     )
                     .with_entities(vec![c.id.clone()])
-                    .with_measurement(c.rating_a, iz_a, "A")
+                    .with_measurement(c.rating_a.max(c.design_current_a), iz_a, "A")
                     .with_suggestion(format!(
-                        "Increase cable cross-section on '{}' so Iz >= {:.0}A (e.g. 2.5mm² for 20A, 4mm² for 25A-32A)",
+                        "Increase cable cross-section on '{}' so Iz >= {:.0}A (e.g. 2.5mm² for 20A, 4mm² for 25A-32A, 10mm² for 40A-50A)",
                         c.id, c.rating_a
                     )),
                 );
             }
-        }
-        for (pid, total_a) in &panel_loads_a {
-            if let Some(&(main_a, ref pspan)) = panels_main_a.get(pid) {
-                if *total_a > main_a + 1e-4 {
+            // Upstream main breaker coordination: branch breaker In MUST NOT exceed panel main breaker!
+            if let Some(&(main_a, _, _)) = panels_main_a.get(&c.panel_id) {
+                if c.rating_a > main_a + 1e-4 {
+                    if c.status == "OK" {
+                        c.status = "EXCEEDS_MAIN".to_string();
+                    }
                     viols += 1;
                     ir.diagnostics.push(
                         Diagnostic::error(
-                            "E_MEP_PANEL_OVERLOAD",
+                            "E_MEP_BREAKER_EXCEEDS_MAIN",
                             "mep.elec",
-                            format!("Panel '{}' total demand {:.2}A exceeds main breaker {:.0}A", pid, total_a, main_a),
+                            format!(
+                                "Branch breaker '{}' ({:.0}A) exceeds panel '{}' main breaker ({:.0}A) — impossible upstream coordination",
+                                c.id, c.rating_a, c.panel_id, main_a
+                            ),
+                            circuit_spans.get(&c.id).cloned(),
+                        )
+                        .with_entities(vec![c.id.clone(), c.panel_id.clone()])
+                        .with_measurement(c.rating_a, main_a, "A")
+                        .with_suggestion(format!(
+                            "Increase panel '{}' `main_breaker` above {:.0}A or reduce branch breaker '{}' rating",
+                            c.panel_id, c.rating_a, c.id
+                        )),
+                    );
+                }
+            }
+        }
+        for (pid, &(main_a, main_cable_opt, ref pspan)) in &panels_main_a {
+            let is_3p = panel_has_phases.contains(pid);
+            let unphased_a = *panel_loads_1p_a.get(pid).unwrap_or(&0.0);
+            let demand_a = if is_3p {
+                let ph = panel_loads_3p_a.get(pid).copied().unwrap_or([0.0; 3]);
+                ph[0].max(ph[1]).max(ph[2]) + unphased_a
+            } else {
+                unphased_a
+            };
+            if demand_a > main_a + 1e-4 {
+                viols += 1;
+                ir.diagnostics.push(
+                    Diagnostic::error(
+                        "E_MEP_PANEL_OVERLOAD",
+                        "mep.elec",
+                        format!(
+                            "Panel '{}' total demand {:.2}A exceeds incoming main breaker {:.0}A",
+                            pid, demand_a, main_a
+                        ),
+                        Some(pspan.clone()),
+                    )
+                    .with_entities(vec![pid.clone()])
+                    .with_measurement(round2(demand_a), main_a, "A")
+                    .with_suggestion(format!(
+                        "Increase panel '{}' `main_breaker` to >= {:.0}A or shed downstream loads",
+                        pid,
+                        demand_a.ceil()
+                    )),
+                );
+            }
+            if let Some(mc_mm2) = main_cable_opt {
+                let iz_main = iec_copper_ampacity_a(mc_mm2, is_3p);
+                if main_a > iz_main + 1e-4 || demand_a > iz_main + 1e-4 {
+                    viols += 1;
+                    ir.diagnostics.push(
+                        Diagnostic::error(
+                            "E_MEP_PANEL_CABLE_UNDERSIZED",
+                            "mep.elec",
+                            format!(
+                                "Panel '{}' incoming main breaker {:.0}A / demand {:.2}A exceeds supply cable {:.1}mm² ampacity ({:.1}A, IEC 60364-5-52)",
+                                pid, main_a, demand_a, mc_mm2, iz_main
+                            ),
                             Some(pspan.clone()),
                         )
                         .with_entities(vec![pid.clone()])
-                        .with_measurement(round2(*total_a), main_a, "A"),
+                        .with_measurement(main_a.max(demand_a), iz_main, "A")
+                        .with_suggestion(format!(
+                            "Upsize panel '{}' incoming `cable` so Iz >= {:.0}A",
+                            pid, main_a
+                        )),
                     );
                 }
             }
         }
         ir.evidence.push(EvidenceRecord {
             check_id: "M1_breaker_load_capacity".to_string(),
-            status: if viols == 0 {
+            status: if all_circuits.is_empty() {
+                VerificationStatus::Unverified
+            } else if viols == 0 {
                 VerificationStatus::ExactlyChecked
             } else {
                 VerificationStatus::Violated
@@ -593,10 +752,12 @@ pub fn compile_building_electrical(project: &ProjectAst, ir: &mut CanonicalIr) {
             method: "iec60364_circuit_load_80pct_v0.7".to_string(),
             tolerance_mm: None,
             subjects: all_circuits.iter().map(|c| c.id.clone()).collect(),
-            details: if viols == 0 {
-                format!("All {} circuit(s) within 80% continuous breaker rating", all_circuits.len())
+            details: if all_circuits.is_empty() {
+                "No breaker circuits declared (cannot verify vacuously)".to_string()
+            } else if viols == 0 {
+                format!("All {} circuit(s) within 80% continuous breaker rating, cable Iz, and panel main breaker", all_circuits.len())
             } else {
-                format!("{viols} breaker/panel overload violation(s)")
+                format!("{viols} breaker/cable/panel overload violation(s)")
             },
             repair_suggestions: Vec::new(),
         });
@@ -629,7 +790,9 @@ pub fn compile_building_electrical(project: &ProjectAst, ir: &mut CanonicalIr) {
         }
         ir.evidence.push(EvidenceRecord {
             check_id: "M2_voltage_drop_limit".to_string(),
-            status: if viols == 0 {
+            status: if all_circuits.is_empty() {
+                VerificationStatus::Unverified
+            } else if viols == 0 {
                 VerificationStatus::ExactlyChecked
             } else {
                 VerificationStatus::Violated
@@ -883,7 +1046,9 @@ pub fn compile_building_electrical(project: &ProjectAst, ir: &mut CanonicalIr) {
         }
         ir.evidence.push(EvidenceRecord {
             check_id: "M6_wet_circuit_rcd".to_string(),
-            status: if viols == 0 {
+            status: if all_circuits.is_empty() {
+                VerificationStatus::Unverified
+            } else if viols == 0 {
                 VerificationStatus::ExactlyChecked
             } else {
                 VerificationStatus::Violated
@@ -1056,25 +1221,39 @@ pub fn compile_building_electrical(project: &ProjectAst, ir: &mut CanonicalIr) {
 }
 
 fn iec_copper_ampacity_a(mm2: f64, three_phase: bool) -> f64 {
+    // IEC 60364-5-52 Table B.52.2 / B.52.4 (Cu PVC 70C in conduit/trunking, Method B2)
     let table: &[(f64, f64)] = if three_phase {
         &[
-            (1.5, 15.5), (2.5, 21.0), (4.0, 28.0), (6.0, 36.0), (10.0, 50.0),
-            (16.0, 68.0), (25.0, 89.0), (35.0, 110.0), (50.0, 134.0),
-            (70.0, 171.0), (95.0, 207.0), (120.0, 239.0), (150.0, 275.0),
+            (0.5, 7.5), (0.75, 10.0), (1.0, 12.0), (1.5, 15.5), (2.5, 21.0),
+            (4.0, 28.0), (6.0, 36.0), (10.0, 50.0), (16.0, 68.0), (25.0, 89.0),
+            (35.0, 110.0), (50.0, 134.0), (70.0, 171.0), (95.0, 207.0),
+            (120.0, 239.0), (150.0, 275.0), (185.0, 314.0), (240.0, 370.0), (300.0, 426.0),
         ]
     } else {
         &[
-            (1.5, 17.5), (2.5, 24.0), (4.0, 32.0), (6.0, 41.0), (10.0, 57.0),
-            (16.0, 76.0), (25.0, 101.0), (35.0, 125.0), (50.0, 151.0),
-            (70.0, 192.0), (95.0, 232.0), (120.0, 269.0), (150.0, 309.0),
+            (0.5, 9.0), (0.75, 11.5), (1.0, 13.5), (1.5, 17.5), (2.5, 24.0),
+            (4.0, 32.0), (6.0, 41.0), (10.0, 57.0), (16.0, 76.0), (25.0, 101.0),
+            (35.0, 125.0), (50.0, 151.0), (70.0, 192.0), (95.0, 232.0),
+            (120.0, 269.0), (150.0, 309.0), (185.0, 353.0), (240.0, 415.0), (300.0, 477.0),
         ]
     };
-    for &(s, iz) in table {
-        if (mm2 - s).abs() <= 0.1 {
-            return iz;
+    if mm2 <= 0.0 {
+        return 0.0;
+    }
+    if mm2 <= table[0].0 {
+        return table[0].1 * (mm2 / table[0].0);
+    }
+    for win in table.windows(2) {
+        let (s0, i0) = win[0];
+        let (s1, i1) = win[1];
+        if mm2 <= s1 {
+            let t = (mm2 - s0) / (s1 - s0);
+            return i0 + t * (i1 - i0);
         }
     }
-    mm2 * if three_phase { 4.2 } else { 5.0 }
+    // Conservative power-law extrapolation above 300mm² (I ~ A^0.62)
+    let &(s_last, i_last) = table.last().unwrap();
+    i_last * (mm2 / s_last).powf(0.62)
 }
 
 fn resolve_mount(
