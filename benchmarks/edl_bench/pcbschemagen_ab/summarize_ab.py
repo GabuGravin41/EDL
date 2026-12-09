@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path("/home/lindah/projects/EDL/benchmarks/edl_bench")
+ROOT = (Path(__file__).resolve().parents[3] / "benchmarks/edl_bench")
 AB_DIR = ROOT / "pcbschemagen_ab"
 VERIFIER = ROOT / "verify_pcbschemagen.py"
 

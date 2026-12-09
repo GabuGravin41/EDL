@@ -1,6 +1,6 @@
 (export (version "E")
   (design
-    (source "/home/lindah/projects/EDL/benchmarks/edl_bench/pcbschemagen_ab/baseline/t54/t54_charger.kicad_sch")
+    (source "benchmarks/edl_bench/pcbschemagen_ab/baseline/t54/t54_charger.kicad_sch")
     (date "2026-11-28T00:03:44+0300")
     (tool "Eeschema 9.0.9.1-unknown-202605141423~ce707d0a6c~ubuntu22.04.1")
     (sheet (number "1") (name "/") (tstamps "/")
@@ -707,7 +707,7 @@
     (library (logical "Device")
       (uri "/usr/share/kicad/symbols//Device.kicad_sym"))
     (library (logical "test")
-      (uri "/home/lindah/projects/EDL/benchmarks/external/PCBSchemaGen_v2/library/test.kicad_sym")))
+      (uri "benchmarks/external/PCBSchemaGen_v2/library/test.kicad_sym")))
   (nets
     (net (code "1") (name "/BAT") (class "Default")
       (node (ref "C13") (pin "1") (pintype "passive"))

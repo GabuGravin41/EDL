@@ -1,6 +1,6 @@
 {
   "suite": "PCBBench (UT Austin NeurIPS 2026)",
-  "symbol_library": "/home/lindah/projects/EDL/benchmarks/external/PCBSchemaGen_v2/library/test.kicad_sym",
+  "symbol_library": "benchmarks/external/PCBSchemaGen_v2/library/test.kicad_sym",
   "tasks": [
     {
       "Id": "46",

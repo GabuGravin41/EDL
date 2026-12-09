@@ -1,0 +1,74 @@
+// EDL v3.7.0 Reference Example: Industrial Substation Site Civil & Underground Utility Works
+// Demonstrates C1-C6 deterministic checks: 15.0m transformer haul track gauge & parallelism,
+// 3.5m site boundary setback, 11kV cable trench duct fill & separation from stormwater drainage,
+// gravity stormwater invert slopes & cover, and MV switchgear front maintenance clearance.
+project "Industrial_Substation_Site01" {
+  units: mm
+  civil_works Site01 {
+    boundary_edge SouthPerimeter {
+      from: (0m, 0m)
+      to: (140m, 0m)
+    }
+
+    // 15.0m Industrial Transformer Access Track Pair (parallel, 3.5m boundary setback)
+    track_rail Track_South {
+      from: (10m, 3.50m)
+      to: (130m, 3.50m)
+      gauge_pair: Track_North
+      target_gauge: 15.0m
+      max_gauge_tol: 10mm
+      min_setback: 3.0m
+      buffer_end_margin: 5.0m
+      wheel_load_kn: 450
+    }
+    track_rail Track_North {
+      from: (10m, 18.50m)
+      to: (130m, 18.50m)
+      wheel_load_kn: 450
+    }
+
+    // Underground 11kV Substation Feeder Duct Bank (4x 160mm HDPE ducts, 1.0m burial, >= 1.0m clear of storm)
+    cable_trench MV_11KV_Feeder {
+      points: [(15m, 38.0m), (110m, 38.0m), (110m, 34.5m)]
+      voltage_kv: 11.0
+      cable_od: 78mm
+      min_bend_mult: 15
+      ducts: 4
+      duct_diameter: 160mm
+      cables_per_duct: 1
+      burial_depth: 1000mm
+      min_utility_sep: 1000mm
+    }
+
+    // Site Stormwater Gravity Drainage (0.625% fall >= 0.5% min, >= 0.6m cover)
+    manhole MH_SW01 {
+      at: (15m, 42.5m)
+      invert_level: 1.95m
+      ground_level: 3.50m
+      diameter: 1200mm
+      kind: "stormwater"
+    }
+    manhole MH_SW02 {
+      at: (95m, 42.5m)
+      invert_level: 1.45m
+      ground_level: 3.50m
+      diameter: 1200mm
+      kind: "stormwater"
+    }
+    drain_pipe StormMain_01 {
+      from_pit: MH_SW01
+      to_pit: MH_SW02
+      diameter: 450mm
+      min_slope_pct: 0.5
+      min_cover: 600mm
+      material: "HDPE"
+    }
+
+    // Substation MV Switchgear Maintenance Clearance (IEC 61936 >= 1500mm)
+    clearance_zone Sub_SWGR_Front {
+      rect: (116m, 37.5m, 128m, 41.0m)
+      kind: "switchgear_front"
+      min_clear: 1500mm
+    }
+  }
+}

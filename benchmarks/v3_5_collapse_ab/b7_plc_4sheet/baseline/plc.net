@@ -1,6 +1,6 @@
 (export (version "E")
   (design
-    (source "/home/lindah/projects/EDL/benchmarks/v3_5_collapse_ab/b7_plc_4sheet/baseline/kicad/plc_controller.kicad_sch")
+    (source "benchmarks/v3_5_collapse_ab/b7_plc_4sheet/baseline/kicad/plc_controller.kicad_sch")
     (date "2026-11-27T05:53:11+0300")
     (tool "Eeschema 9.0.9.1-unknown-202605141423~ce707d0a6c~ubuntu22.04.1")
     (sheet (number "1") (name "/") (tstamps "/")

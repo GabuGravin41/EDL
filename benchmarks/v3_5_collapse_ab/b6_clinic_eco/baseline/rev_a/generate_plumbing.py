@@ -3,7 +3,7 @@
 Benchmark 3 (Baseline / NO-EDL): Full Building Plumbing System Generator & Verifier
 Overlays IPC-compliant CW, HW, SAN, and VENT plumbing onto the Baseline B2 15-Room Medical Clinic.
 
-Outputs written to /home/lindah/projects/EDL/benchmarks/v3_2_industry_ab/b3_clinic_plumbing/baseline/:
+Outputs written to benchmarks/v3_2_industry_ab/b3_clinic_plumbing/baseline/:
   - clinic_plumbing.dxf
   - clinic_plumbing.png
   - plumbing_schedule.csv
@@ -26,7 +26,7 @@ import networkx as nx
 from shapely.geometry import LineString, Point, box
 
 
-BASE_DIR = Path("/home/lindah/projects/EDL/benchmarks/v3_2_industry_ab")
+BASE_DIR = (Path(__file__).resolve().parents[5] / "benchmarks/v3_2_industry_ab")
 ARCH_DIR = BASE_DIR / "b2_clinic_arch" / "baseline"
 OUT_DIR = BASE_DIR / "b3_clinic_plumbing" / "baseline"
 ARCH_MANIFEST_PATH = ARCH_DIR / "arch_manifest.json"

@@ -573,6 +573,18 @@ pub fn compile_electronics(project: &ProjectAst) -> CanonicalIr {
     let _ = propagated_power_nets;
 
     // 2. Run Electrical Rule Checks (ERC) — 100% invariant to presentation/routing style!
+    if comp_order.is_empty() || merged_nets_owned.is_empty() {
+        diagnostics.push(Diagnostic::error(
+            "E_ELEC_EMPTY_CIRCUIT",
+            "erc",
+            format!(
+                "Circuit contains {} component(s) and {} net(s); cannot pass ERC vacuously",
+                comp_order.len(),
+                merged_nets_owned.len()
+            ),
+            Some(project.span.clone()),
+        ));
+    }
     let mut rules = project.verifications.clone();
     if rules.is_empty() {
         rules.push(VerifyRule::AllRequiredPinsConnected {

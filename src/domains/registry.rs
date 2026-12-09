@@ -132,6 +132,7 @@ impl DomainRegistry {
         r.register(Box::new(ElecDomain));
         r.register(Box::new(super::industrial::IndustrialControlDomain));
         r.register(Box::new(super::sld::PowerSldDomain));
+        r.register(Box::new(super::civil::CivilDomain));
         r.register(Box::new(MepElecDomain));
         r.register(Box::new(super::mep_plumbing::MepPlumbingDomain));
         r
@@ -179,12 +180,14 @@ impl DomainRegistry {
                 ir = e.compile(ast, Some(ir));
             }
         }
+        crate::core::constraints::evaluate_project_constraints(ast, &mut ir);
         self.report_unclaimed_blocks(ast, &mut ir);
         ir
     }
 
     fn report_unclaimed_blocks(&self, ast: &ProjectAst, ir: &mut CanonicalIr) {
-        let claimed: Vec<&str> = self.engines.iter().flat_map(|e| e.keywords().iter().copied()).collect();
+        let mut claimed: Vec<&str> = self.engines.iter().flat_map(|e| e.keywords().iter().copied()).collect();
+        claimed.push("constraint");
         for ExtensionBlock { keyword, span, .. } in &ast.extensions {
             if claimed.contains(&keyword.as_str()) {
                 continue;

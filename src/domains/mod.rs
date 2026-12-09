@@ -1,4 +1,5 @@
 pub mod arch;
+pub mod civil;
 pub mod elec;
 pub mod industrial;
 pub mod mep_elec;

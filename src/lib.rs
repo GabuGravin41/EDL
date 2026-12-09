@@ -49,6 +49,45 @@ pub fn compile_file_with(
     Ok(registry.compile_ast(&ast))
 }
 
+/// Per-stage compiler timing breakdown for `edl build --profile`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct CompileProfile {
+    pub read_ms: f64,
+    pub parse_ms: f64,
+    pub elaborate_ms: f64,
+    pub compile_solve_verify_ms: f64,
+    pub total_ms: f64,
+}
+
+/// Compile an `.edl` file on disk and return both [`CanonicalIr`] and stage timings.
+pub fn compile_file_profiled(path: &Path) -> Result<(CanonicalIr, CompileProfile), Diagnostic> {
+    let t0 = std::time::Instant::now();
+    let file_str = path.display().to_string();
+    let src = fs::read_to_string(path).map_err(|e| {
+        Diagnostic::error(
+            "E_IO_READ",
+            "io",
+            format!("Failed to read '{file_str}': {e}"),
+            None,
+        )
+    })?;
+    let t1 = std::time::Instant::now();
+    let mut ast = syntax::parser::parse_project(&file_str, &src)?;
+    let t2 = std::time::Instant::now();
+    syntax::elaborate::elaborate_project(&mut ast, path.parent())?;
+    let t3 = std::time::Instant::now();
+    let ir = domains::registry::DomainRegistry::builtin().compile_ast(&ast);
+    let t4 = std::time::Instant::now();
+    let prof = CompileProfile {
+        read_ms: (t1 - t0).as_secs_f64() * 1000.0,
+        parse_ms: (t2 - t1).as_secs_f64() * 1000.0,
+        elaborate_ms: (t3 - t2).as_secs_f64() * 1000.0,
+        compile_solve_verify_ms: (t4 - t3).as_secs_f64() * 1000.0,
+        total_ms: (t4 - t0).as_secs_f64() * 1000.0,
+    };
+    Ok((ir, prof))
+}
+
 pub fn build_panel_schedule(ir: &CanonicalIr) -> domains::mep_elec::schedule::PanelScheduleReport {
     domains::mep_elec::schedule::build_panel_schedule(ir)
 }
@@ -80,6 +119,8 @@ pub fn export_dxf(ir: &CanonicalIr) -> String {
         domains::industrial::render::export_industrial_dxf(ir)
     } else if ir.project.domain == "elec.sld" {
         domains::sld::render::export_sld_dxf(ir)
+    } else if ir.project.domain == "civil" {
+        domains::civil::render::export_civil_dxf(ir)
     } else {
         domains::arch::dxf::export_dxf(ir)
     }
@@ -783,7 +824,11 @@ project "BadNotch" {
         }))
         .unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 16);
+        assert_eq!(tools.len(), 20);
+        assert!(tools.iter().any(|t| t["name"] == "edl_inspect_dxf"));
+        assert!(tools.iter().any(|t| t["name"] == "edl_import_dxf"));
+        assert!(tools.iter().any(|t| t["name"] == "edl_patch_dxf"));
+        assert!(tools.iter().any(|t| t["name"] == "edl_impact"));
 
         let gcall = crate::mcp::handle_jsonrpc_request(&json!({
             "jsonrpc": "2.0",

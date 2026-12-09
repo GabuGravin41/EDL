@@ -8,7 +8,7 @@
 project "T62_MCU_SYNC_BUCK_SYSTEM" {
   units: mm
   frame Sheet: Frame2
-  symbol_lib "/home/lindah/projects/EDL/benchmarks/external/PCBSchemaGen_v2/library/test.kicad_sym"
+  symbol_lib "benchmarks/external/PCBSchemaGen_v2/library/test.kicad_sym"
 
   circuit Main {
     // =========================================================================

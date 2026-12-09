@@ -21,7 +21,7 @@ from pathlib import Path
 import networkx as nx
 from shapely.geometry import LineString, Point, box
 
-ROOT = Path("/home/lindah/projects/EDL/benchmarks/v3_2_industry_ab")
+ROOT = (Path(__file__).resolve().parents[3] / "benchmarks/v3_2_industry_ab")
 
 KICAD_PAPERS = {
     "A4": (297.0, 210.0),

@@ -1,3 +1,4 @@
+from pathlib import Path
 #!/usr/bin/env python3
 """
 Benchmark 6 — Baseline Arm (NO-EDL Python + CAD):
@@ -35,8 +36,8 @@ from matplotlib.lines import Line2D
 import networkx as nx
 from shapely.geometry import Point, box
 
-ARCH_DIR = "/home/lindah/projects/EDL/benchmarks/v3_5_collapse_ab/b6_clinic_eco/baseline"
-OUT_DIR = "/home/lindah/projects/EDL/benchmarks/v3_5_collapse_ab/b6_clinic_eco/baseline"
+ARCH_DIR = str(Path(__file__).resolve().parents[4] / "benchmarks/v3_5_collapse_ab/b6_clinic_eco/baseline")
+OUT_DIR = str(Path(__file__).resolve().parents[4] / "benchmarks/v3_5_collapse_ab/b6_clinic_eco/baseline")
 
 REV_A_DB_CLINIC_POS = (7975.0, 9250.0)
 

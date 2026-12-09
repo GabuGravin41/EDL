@@ -1,3 +1,4 @@
+from pathlib import Path
 #!/usr/bin/env python3
 """
 Baseline (NO-EDL) KiCad 9 Schematic Generator
@@ -15,7 +16,7 @@ import os
 import re
 import uuid
 
-OUTPUT_DIR = "/home/lindah/projects/EDL/benchmarks/v3_2_industry_ab/b1_elec_gateway/baseline"
+OUTPUT_DIR = str(Path(__file__).resolve().parents[4] / "benchmarks/v3_2_industry_ab/b1_elec_gateway/baseline")
 KICAD_SYM_DIR = "/usr/share/kicad/symbols"
 
 # Deterministic UUID generator so output is reproducible

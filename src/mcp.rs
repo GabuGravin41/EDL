@@ -249,8 +249,62 @@ fn mcp_tool_schemas() -> Value {
         },
         {
             "name": "edl_domains",
-            "description": "List the registered EDL domain engines (arch, elec, mep.elec, plus any plugins): role (base/overlay), owned syntax keywords, export formats and the verification rules each domain checks. Use this to discover what can be designed and verified before writing EDL.",
+            "description": "List the registered EDL domain engines (arch, elec, elec.sld, elec.industrial, civil, mep.elec, mep.plumbing, plus any plugins): role (base/overlay), owned syntax keywords, export formats and the verification rules each domain checks.",
             "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "edl_inspect_dxf",
+            "description": "Inspect an existing AutoCAD ASCII .dxf (or .dwg) drawing into a compact AI-readable inventory: units, bounding box, layer roles, block INSERTs with ATTRIB tables, closed room/zone polygons, and detected domain.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["file_path"],
+                "properties": {
+                    "file_path": { "type": "string", "description": "Path to .dxf (or .dwg) file" },
+                    "map_path": { "type": "string", "description": "Optional custom layer-mapping JSON profile" }
+                }
+            }
+        },
+        {
+            "name": "edl_import_dxf",
+            "description": "Losslessly lift an existing AutoCAD .dxf (or .dwg) into verifiable .edl source + .dxf.lock.json handle lockfile + editable .dxf_map.json so AI can audit and iterate safely without destroying untouched CAD drafting.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["file_path", "out_dir"],
+                "properties": {
+                    "file_path": { "type": "string", "description": "Path to .dxf (or .dwg) file" },
+                    "out_dir": { "type": "string", "description": "Output directory for lifted .edl, .dxf.lock.json, and .dxf_map.json" },
+                    "domain": { "type": "string", "description": "Target domain: auto | civil | sld | arch (default auto)" },
+                    "map_path": { "type": "string", "description": "Optional custom layer-mapping JSON profile" }
+                }
+            }
+        },
+        {
+            "name": "edl_patch_dxf",
+            "description": "Surgically patch an original AutoCAD .dxf from an edited .edl + .dxf.lock.json, modifying only changed handles/ATTRIBs, preserving 100% of untouched entities, and adding EDL_REDLINE_REV revision clouds + optional Markdown ECN report.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["file_path", "base_dxf", "lock_path", "out_dxf"],
+                "properties": {
+                    "file_path": { "type": "string", "description": "Edited .edl file path" },
+                    "base_dxf": { "type": "string", "description": "Original AutoCAD .dxf path" },
+                    "lock_path": { "type": "string", "description": "Lossless .dxf.lock.json path" },
+                    "out_dxf": { "type": "string", "description": "Output patched .dxf path" },
+                    "redline_report": { "type": "string", "description": "Optional Markdown ECN report path" }
+                }
+            }
+        },
+        {
+            "name": "edl_impact",
+            "description": "Pre-edit blast-radius & downstream impact analysis on any EDL project: given a target entity ID or net name, returns direct 1-hop dependents, cascading 2+hop impacts, affected verification proofs, and risk level.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["target"],
+                "properties": {
+                    "file_path": { "type": "string" },
+                    "source": { "type": "string" },
+                    "target": { "type": "string", "description": "Entity ID or net name to analyze before editing" }
+                }
+            }
         },
         {
             "name": "edl_diff",
@@ -464,6 +518,75 @@ fn call_mcp_tool(name: &str, args: &Value) -> Result<Value, String> {
         }
         "edl_domains" => {
             serde_json::to_value(crate::domains::registry::DomainRegistry::builtin().info()).map_err(|e| e.to_string())
+        }
+        "edl_inspect_dxf" => {
+            let fp = args
+                .get("file_path")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required 'file_path'".to_string())?;
+            let dxf_path = crate::core::dxf_ingest::resolve_dxf_input(Path::new(fp))?;
+            let raw = std::fs::read_to_string(&dxf_path).map_err(|e| e.to_string())?;
+            let profile = if let Some(mp) = args.get("map_path").and_then(|v| v.as_str()) {
+                let mt = std::fs::read_to_string(mp).map_err(|e| e.to_string())?;
+                serde_json::from_str(&mt).map_err(|e| e.to_string())?
+            } else {
+                crate::core::dxf_ingest::DxfMappingProfile::default()
+            };
+            let doc = crate::core::dxf_ingest::parse_dxf_document(&raw);
+            let inv = crate::core::dxf_ingest::inspect_dxf_doc(fp, &doc, &profile);
+            serde_json::to_value(&inv).map_err(|e| e.to_string())
+        }
+        "edl_import_dxf" => {
+            let fp = args
+                .get("file_path")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required 'file_path'".to_string())?;
+            let od = args
+                .get("out_dir")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required 'out_dir'".to_string())?;
+            let dom = args.get("domain").and_then(|v| v.as_str());
+            let mp = args.get("map_path").and_then(|v| v.as_str()).map(Path::new);
+            let rep = crate::core::dxf_ingest::lift_dxf_project(Path::new(fp), Path::new(od), dom, mp)?;
+            serde_json::to_value(&rep).map_err(|e| e.to_string())
+        }
+        "edl_patch_dxf" => {
+            let fp = args
+                .get("file_path")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required 'file_path'".to_string())?;
+            let base = args
+                .get("base_dxf")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required 'base_dxf'".to_string())?;
+            let lock = args
+                .get("lock_path")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required 'lock_path'".to_string())?;
+            let out = args
+                .get("out_dxf")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required 'out_dxf'".to_string())?;
+            let rep_path = args.get("redline_report").and_then(|v| v.as_str()).map(Path::new);
+            let ir = compile_from_args(args, "file_path", "source")?;
+            let _ = fp;
+            let rep = crate::core::dxf_ingest::patch_dxf_from_ir(
+                &ir,
+                Path::new(base),
+                Path::new(lock),
+                Path::new(out),
+                rep_path,
+            )?;
+            serde_json::to_value(&rep).map_err(|e| e.to_string())
+        }
+        "edl_impact" => {
+            let ir = compile_from_args(args, "file_path", "source")?;
+            let target = args
+                .get("target")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required 'target' parameter".to_string())?;
+            let rep = crate::core::impact::analyze_impact(&ir, target);
+            serde_json::to_value(&rep).map_err(|e| e.to_string())
         }
         "edl_diff" => {
             let before = compile_from_args(args, "before_path", "before_source")?;

@@ -75,6 +75,40 @@ fn sld_catches_arc_flash_breaking_capacity_undersized_cable_missing_ats_and_n1_o
     let ir4 = compile_source("bad_n1.edl", &bad_n1).unwrap();
     assert!(ir4.project.has_errors);
     assert!(ir4.diagnostics.iter().any(|d| d.code == "E_SLD_N1_CONTINGENCY_OVERLOAD"));
+
+    // 5. Empty SLD must NOT pass vacuously!
+    let empty_ir = compile_source(
+        "empty_sld.edl",
+        r#"project "Empty" { units: mm  power_sld Empty {} }"#,
+    )
+    .unwrap();
+    assert!(empty_ir.project.has_errors);
+    assert!(empty_ir.diagnostics.iter().any(|d| d.code == "E_SLD_EMPTY_DESIGN"));
+
+    // 6. Disconnected / islanded busbar must fail E_SLD_UNFED_BUS (not pass S4 vacuously at 0 kA!)
+    let islanded_src = src.replace(
+        "bus SDB_EV_Hub     { voltage_v: 400  system: \"TN-S\"  rating_a: 630   icu_ka: 50  tier: sub }",
+        "bus SDB_EV_Hub     { voltage_v: 400  system: \"TN-S\"  rating_a: 630   icu_ka: 50  tier: sub }\n    bus SDB_Orphan { voltage_v: 400  system: \"TN-S\"  rating_a: 250  icu_ka: 25  tier: sub }",
+    );
+    let ir_island = compile_source("islanded.edl", &islanded_src).unwrap();
+    assert!(ir_island.project.has_errors);
+    assert!(ir_island.diagnostics.iter().any(|d| d.code == "E_SLD_UNFED_BUS"));
+
+    // 7. Aluminum cable uses real Al ampacity (0.78x Cu) & resistivity (0.036 vs 0.0215)
+    //    400A breaker on 1x 240mm2 Cu passes (Iz=461A), but 1x 240mm2 Al (Iz=359.6A < 400A) MUST fail!
+    let al_src = src.replace("cable: \"Cu 3x240+120\"", "cable: \"Al 3x240+120\"");
+    let ir_al = compile_source("al_cable.edl", &al_src).unwrap();
+    assert!(ir_al.project.has_errors);
+    assert!(ir_al.diagnostics.iter().any(|d| d.code == "E_SLD_CABLE_UNDERSIZED"));
+
+    // 8. Empty electronics circuit must NOT pass vacuously!
+    let empty_elec = compile_source(
+        "empty_elec.edl",
+        r#"project "EmptyElec" { units: mm  circuit Main {} }"#,
+    )
+    .unwrap();
+    assert!(empty_elec.project.has_errors);
+    assert!(empty_elec.diagnostics.iter().any(|d| d.code == "E_ELEC_EMPTY_CIRCUIT"));
 }
 
 #[test]

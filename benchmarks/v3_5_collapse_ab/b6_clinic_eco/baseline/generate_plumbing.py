@@ -12,7 +12,7 @@ Rev B ECO Plumbing Changes from Rev A:
            re-synced relocated Exam1-4 & Procedure wet chases to new Rev B walls/columns
            (0 pipe-vs-column clashes across all 18 columns; total load 23 -> 24 DFU).
 
-Outputs written to /home/lindah/projects/EDL/benchmarks/v3_5_collapse_ab/b6_clinic_eco/baseline/:
+Outputs written to benchmarks/v3_5_collapse_ab/b6_clinic_eco/baseline/:
   - clinic_plumbing.dxf
   - clinic_plumbing.png
   - plumbing_schedule.csv
@@ -33,7 +33,7 @@ import networkx as nx
 from shapely.geometry import LineString, Point, box
 
 
-BASE_DIR = Path("/home/lindah/projects/EDL/benchmarks/v3_5_collapse_ab/b6_clinic_eco/baseline")
+BASE_DIR = (Path(__file__).resolve().parents[4] / "benchmarks/v3_5_collapse_ab/b6_clinic_eco/baseline")
 ARCH_DIR = BASE_DIR
 OUT_DIR = BASE_DIR
 ARCH_MANIFEST_PATH = ARCH_DIR / "arch_manifest.json"

@@ -8,7 +8,7 @@
 - **tools_used:** `python3` (`shapely`, `networkx`, `matplotlib`, `csv`, `json`, `math`), custom R12 (`AC1009`) DXF merger/writer (since `ezdxf` was not installed in the baseline Python environment).
 
 ## Architectural Overlay & Cross-Discipline Coordination
-- **Base Floor Plan:** `/home/lindah/projects/EDL/benchmarks/v3_2_industry_ab/b2_clinic_arch/baseline/` (`arch_manifest.json` + `clinic_arch.dxf`, 16 rooms total: 15 mandatory + `StaffWC`).
+- **Base Floor Plan:** `benchmarks/v3_2_industry_ab/b2_clinic_arch/baseline/` (`arch_manifest.json` + `clinic_arch.dxf`, 16 rooms total: 15 mandatory + `StaffWC`).
 - **`DB_MAIN` (ElecITRoom):** Placed at `(23575, 9100)` (`body_bbox=[23450, 8800, 23700, 9400]`), aligned inside the architect's designated electrical panel alcove (`F-ELC-PNL: [23450, 8600, 23950, 10500]`) with front face at `x=23450` facing West. Working clearance zone `clearance_bbox=[22350, 8600, 23450, 9600]` (`1100 mm deep × 1000 mm wide`, >= 900 mm IEC 60364 requirement) has 0 overlap with door `D15` (`y <= 8400`), `F-ELC-RACK` (`y >= 9850`), `F-ELC-PNL`, columns, or wet plumbing.
 - **`DB_CLINIC` (NurseStation):** Mounted on the West wall of `NurseStation` at `(7975, 9250)` (`body_bbox=[7850, 8950, 8100, 9550]`), facing East. Working clearance zone `clearance_bbox=[8100, 8750, 9300, 9750]` (`1200 mm deep × 1000 mm wide`, >= 900 mm) has 0 overlap with door `D11` (`y <= 8600`), `F-NUR-CTR` (`x >= 9550`), `F-NUR-DESK` (`y >= 9950`), columns, or wet plumbing. Mounting inside staff-controlled `NurseStation` rather than protruding into `Corridor` preserves the full 2200 mm corridor clear egress width.
 

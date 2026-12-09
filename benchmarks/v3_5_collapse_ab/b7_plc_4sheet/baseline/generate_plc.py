@@ -1,3 +1,4 @@
+from pathlib import Path
 #!/usr/bin/env python3
 """
 Benchmark 7 — Baseline Arm (Pure Python + KiCad 9, NO EDL)
@@ -23,7 +24,7 @@ from kicad_lib import (
     gen_uuid,
 )
 
-BASE_DIR = "/home/lindah/projects/EDL/benchmarks/v3_5_collapse_ab/b7_plc_4sheet/baseline"
+BASE_DIR = str(Path(__file__).resolve().parents[4] / "benchmarks/v3_5_collapse_ab/b7_plc_4sheet/baseline")
 KICAD_DIR = os.path.join(BASE_DIR, "kicad")
 PROJECT_NAME = "plc_controller"
 

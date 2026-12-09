@@ -1,3 +1,4 @@
+from pathlib import Path
 #!/usr/bin/env python3
 """
 Reusable native Python KiCad 9 schematic generator for PCBBench baseline arm.
@@ -13,7 +14,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
-TEST_SYM_LIB = "/home/lindah/projects/EDL/benchmarks/external/PCBSchemaGen_v2/library/test.kicad_sym"
+TEST_SYM_LIB = str(Path(__file__).resolve().parents[4] / "benchmarks/external/PCBSchemaGen_v2/library/test.kicad_sym")
 STOCK_LIB_DIR = "/usr/share/kicad/symbols"
 
 LIB_PATHS = {

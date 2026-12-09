@@ -1,6 +1,6 @@
 (export (version "E")
   (design
-    (source "/home/lindah/projects/EDL/benchmarks/v3_2_industry_ab/b1_elec_gateway/baseline/gateway.kicad_sch")
+    (source "benchmarks/v3_2_industry_ab/b1_elec_gateway/baseline/gateway.kicad_sch")
     (date "2026-11-26T19:45:01+0300")
     (tool "Eeschema 9.0.9.1-unknown-202605141423~ce707d0a6c~ubuntu22.04.1")
     (sheet (number "1") (name "/") (tstamps "/")

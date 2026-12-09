@@ -1,3 +1,4 @@
+from pathlib import Path
 #!/usr/bin/env python3
 """
 Benchmark 6 — Baseline Arm (NO-EDL Python + CAD):
@@ -36,7 +37,7 @@ import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle, Arc, Circle, Polygon as MplPolygon, FancyBboxPatch
 
 
-OUT_DIR = "/home/lindah/projects/EDL/benchmarks/v3_5_collapse_ab/b6_clinic_eco/baseline"
+OUT_DIR = str(Path(__file__).resolve().parents[4] / "benchmarks/v3_5_collapse_ab/b6_clinic_eco/baseline")
 
 # ---------------------------------------------------------------------------
 # 1. PARAMETRIC ARCHITECTURAL & STRUCTURAL CONSTANTS (mm) — REV B

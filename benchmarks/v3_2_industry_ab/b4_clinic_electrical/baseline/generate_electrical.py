@@ -1,3 +1,4 @@
+from pathlib import Path
 #!/usr/bin/env python3
 """
 Benchmark 4 (Baseline NO-EDL): Full IEC 60364 Building Electrical Installation
@@ -25,8 +26,8 @@ from matplotlib.lines import Line2D
 import networkx as nx
 from shapely.geometry import Point, box
 
-ARCH_DIR = "/home/lindah/projects/EDL/benchmarks/v3_2_industry_ab/b2_clinic_arch/baseline"
-OUT_DIR = "/home/lindah/projects/EDL/benchmarks/v3_2_industry_ab/b4_clinic_electrical/baseline"
+ARCH_DIR = str(Path(__file__).resolve().parents[4] / "benchmarks/v3_2_industry_ab/b2_clinic_arch/baseline")
+OUT_DIR = str(Path(__file__).resolve().parents[4] / "benchmarks/v3_2_industry_ab/b4_clinic_electrical/baseline")
 
 # IEC 60364-5-52 Table B.52.2/B.52.4 Copper PVC in conduit (Method B1, 30C ambient)
 IZ_1P_CU_PVC = {

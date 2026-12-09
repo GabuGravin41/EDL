@@ -1,3 +1,4 @@
+from pathlib import Path
 #!/usr/bin/env python3
 """
 Benchmark 2 (Baseline / NO-EDL Arm):
@@ -25,7 +26,7 @@ from matplotlib.patches import Rectangle, Arc, Circle, Polygon as MplPolygon, Fa
 from matplotlib.lines import Line2D
 
 
-OUT_DIR = "/home/lindah/projects/EDL/benchmarks/v3_2_industry_ab/b2_clinic_arch/baseline"
+OUT_DIR = str(Path(__file__).resolve().parents[4] / "benchmarks/v3_2_industry_ab/b2_clinic_arch/baseline")
 
 # ---------------------------------------------------------------------------
 # 1. PARAMETRIC ARCHITECTURAL & STRUCTURAL CONSTANTS (mm)

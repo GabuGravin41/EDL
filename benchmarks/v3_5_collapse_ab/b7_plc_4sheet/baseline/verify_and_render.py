@@ -1,3 +1,4 @@
+from pathlib import Path
 #!/usr/bin/env python3
 """
 Verification Gate Runner & High-Res Renderer for Benchmark 7 Baseline.
@@ -13,7 +14,7 @@ import re
 import subprocess
 import sys
 
-BASE_DIR = "/home/lindah/projects/EDL/benchmarks/v3_5_collapse_ab/b7_plc_4sheet/baseline"
+BASE_DIR = str(Path(__file__).resolve().parents[4] / "benchmarks/v3_5_collapse_ab/b7_plc_4sheet/baseline")
 KICAD_SCH = os.path.join(BASE_DIR, "kicad", "plc_controller.kicad_sch")
 ERC_RPT = os.path.join(BASE_DIR, "erc.rpt")
 NET_FILE = os.path.join(BASE_DIR, "plc.net")

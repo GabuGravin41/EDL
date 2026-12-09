@@ -13,7 +13,7 @@ import math
 import xml.sax.saxutils as sax
 from pathlib import Path
 
-OUT_DIR = Path("/home/lindah/projects/EDL/benchmarks/v3_2_industry_ab/b5_hospital_sld/baseline")
+OUT_DIR = (Path(__file__).resolve().parents[4] / "benchmarks/v3_2_industry_ab/b5_hospital_sld/baseline")
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # ==============================================================================

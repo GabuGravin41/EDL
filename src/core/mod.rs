@@ -1,5 +1,8 @@
+pub mod constraints;
 pub mod diff;
+pub mod dxf_ingest;
 pub mod geom;
+pub mod impact;
 pub mod ir;
 pub mod query;
 pub mod span;

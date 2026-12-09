@@ -51,7 +51,7 @@ room GreatRoom {
 
 - Another room (e.g. `use Bath = StandardBath(...)`) can be tucked directly inside the notch separated by `interior_wall`, with automatic `shared_wall(GreatRoom, Bath)` resolution, exact CSG walls, zero-overlap verification, and exact door-swing / fixture-in-notch collision checks (`E_VERIFY_DOOR_SWING_NOTCH`, `E_VERIFY_FIXTURE_IN_NOTCH`).
 - Architectural SVG previews (`show_dimensions: true`) now render both outer overall building dimensions and secondary **interior room dimension chains** along all differing edges.
-- See [loft_notched.edl](file:///home/lindah/projects/EDL/examples/loft_notched.edl).
+- See [loft_notched.edl](examples/loft_notched.edl).
 
 ---
 

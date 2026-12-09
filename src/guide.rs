@@ -13,8 +13,10 @@ pub fn domain_guide(domain: Option<&str>) -> String {
         Some("plumbing") | Some("mep.plumbing") => GUIDE_PLUMBING.to_string(),
         Some("mep_elec") | Some("mep.elec") | Some("building_electrical") => GUIDE_MEP_ELEC.to_string(),
         Some("sld") | Some("elec.sld") | Some("power_sld") => GUIDE_SLD.to_string(),
+        Some("civil") | Some("civil_works") | Some("site") => GUIDE_CIVIL.to_string(),
+        Some("dxf") | Some("autocad") | Some("dwg") => GUIDE_DXF.to_string(),
         _ => format!(
-            "{GUIDE_OVERVIEW}\n\n{GUIDE_ELEC}\n\n{GUIDE_ARCH}\n\n{GUIDE_PLUMBING}\n\n{GUIDE_MEP_ELEC}\n\n{GUIDE_SLD}"
+            "{GUIDE_OVERVIEW}\n\n{GUIDE_ELEC}\n\n{GUIDE_ARCH}\n\n{GUIDE_PLUMBING}\n\n{GUIDE_MEP_ELEC}\n\n{GUIDE_SLD}\n\n{GUIDE_CIVIL}\n\n{GUIDE_DXF}"
         ),
     }
 }
@@ -336,3 +338,29 @@ project "Hospital_SLD" {
   }
 }
 ```"#;
+
+const GUIDE_CIVIL: &str = r#"## Domain: 2D Site Civil & Industrial Infrastructure (`civil` -> C1-C6 proofs + SVG + layered DXF)
+Verifies track gauge & parallelism (C1), boundary setback (C2), cable trench depth/duct fill/bend angle (C3), underground power-vs-drainage separation (C4), gravity drain invert slope & cover (C5), and switchgear clearance zones (C6).
+```edl
+project "Substation_Site_Civil" {
+  units: mm
+  civil_works Site01 {
+    boundary_edge SouthBoundary { from: (0m, 0m)  to: (120m, 0m) }
+    track_rail Track_A { from: (5m, 3.5m)  to: (115m, 3.5m)  gauge_pair: Track_B  target_gauge: 15.0m  max_gauge_tol: 10mm  min_setback: 3.0m }
+    track_rail Track_B { from: (5m, 18.5m)  to: (115m, 18.5m) }
+    manhole MH_01 { at: (10m, 42m)  invert_level: 1.85m  ground_level: 3.50m  diameter: 1200mm  kind: "stormwater" }
+    manhole MH_02 { at: (90m, 42m)  invert_level: 1.35m  ground_level: 3.50m  diameter: 1200mm  kind: "stormwater" }
+    drain_pipe Storm_01 { from_pit: MH_01  to_pit: MH_02  diameter: 450mm  min_slope_pct: 0.5  min_cover: 600mm  material: "HDPE" }
+    cable_trench MV_11KV { points: [(10m, 38m), (90m, 38m), (90m, 34.5m)]  voltage_kv: 11  cable_od: 78mm  ducts: 4  duct_diameter: 160mm  burial_depth: 1000mm  min_utility_sep: 1000mm }
+    clearance_zone SWGR_Front { rect: (95m, 38m, 105m, 41m)  kind: "switchgear_front"  min_clear: 1500mm }
+  }
+}
+```"#;
+
+const GUIDE_DXF: &str = r#"## Workflow: AutoCAD `.dxf` / `.dwg` Lossless Ingestion, AI Audit & Surgical Patch-Back
+1. **Inspect any AutoCAD drawing:** `edl inspect-dxf drawing.dxf [--json]` (compact layer/block/ATTRIB/polygon inventory).
+2. **Lift into EDL + lossless lockfile:** `edl import-dxf drawing.dxf --out-dir lifted/ [--domain auto|civil|sld|arch]`.
+   Produces `<name>.edl`, `<name>.dxf.lock.json` (preserves original handles/lines), and editable `<name>.dxf_map.json`.
+3. **Audit & iterate in EDL:** Run `edl build lifted/<name>.edl` (catches rail/trench/slope/SLD voltage-drop/clearance defects), edit `<name>.edl`, and verify `0 errors`.
+4. **Non-destructive patch-back + redlines:** `edl patch-dxf lifted/<name>.edl --base drawing.dxf --lock lifted/<name>.dxf.lock.json -o drawing_rev2.dxf --redline-report ecn.md`.
+   Preserves 100% of untouched original DXF entities, updates only changed handles/ATTRIBs, adds `EDL_REDLINE_REV` revision clouds, and writes an Engineering Change Notice."#;

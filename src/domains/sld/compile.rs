@@ -160,9 +160,42 @@ pub struct SldModel {
     pub contingencies: Vec<ContingencySummary>,
 }
 
-/// IEC 60364-5-52 Method E/C conservative copper XLPE 90°C ampacity table (3 loaded cores, A).
-fn copper_ampacity_a(area_mm2: f64, parallel_runs: usize) -> f64 {
-    let base = if area_mm2 <= 1.5 {
+fn is_aluminum_cable(cable_label: &str) -> bool {
+    let low = cable_label.to_ascii_lowercase();
+    low.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|tok| tok == "al" || tok == "aluminum" || tok == "aluminium")
+}
+
+/// Conductor resistivity at 70°C operating temperature (ohm·mm²/m) for voltage drop.
+fn cable_rho_70c(cable_label: &str) -> f64 {
+    if is_aluminum_cable(cable_label) {
+        0.036
+    } else {
+        0.0215
+    }
+}
+
+/// Conductor resistivity at 20°C (mOhm·mm²/m) for conservative maximum IEC 60909 Ik3'' short-circuit.
+fn cable_rho_20c_mohm(cable_label: &str) -> f64 {
+    if is_aluminum_cable(cable_label) {
+        29.4
+    } else {
+        18.5
+    }
+}
+
+/// IEC 60909-0 Table 1 voltage factor `c_max`: 1.05 for LV <= 440V, 1.10 for > 440V / MV.
+fn iec60909_c_max(voltage_v: f64) -> f64 {
+    if voltage_v > 440.0 {
+        1.10
+    } else {
+        1.05
+    }
+}
+
+/// IEC 60364-5-52 Method E/C XLPE 90°C ampacity (3 loaded cores, A) for Cu or Al with grouping derating.
+fn cable_ampacity_a(cable_label: &str, area_mm2: f64, parallel_runs: usize) -> f64 {
+    let base_cu = if area_mm2 <= 1.5 {
         19.5
     } else if area_mm2 <= 2.5 {
         27.0
@@ -197,9 +230,16 @@ fn copper_ampacity_a(area_mm2: f64, parallel_runs: usize) -> f64 {
     } else {
         620.0
     };
-    // Mild grouping derating (0.92) when parallel cables run side-by-side
-    let derate = if parallel_runs > 1 { 0.92 } else { 1.0 };
-    base * (parallel_runs.max(1) as f64) * derate
+    let material_factor = if is_aluminum_cable(cable_label) { 0.78 } else { 1.0 };
+    // IEC 60364-5-52 Table B.52.17 multi-circuit grouping factor (touching on perforated tray)
+    let derate = match parallel_runs {
+        0 | 1 => 1.0,
+        2 => 0.88,
+        3 => 0.82,
+        4 => 0.77,
+        _ => 0.73,
+    };
+    base_cu * material_factor * (parallel_runs.max(1) as f64) * derate
 }
 
 /// Compile a `power_sld` project into a verified CanonicalIr with IEC 60909 & IEC 60364 proofs.
@@ -389,6 +429,7 @@ pub fn compile_power_sld(project: &ProjectAst) -> CanonicalIr {
                 let area_mm2 = child.num("area_mm2").unwrap_or(120.0);
                 let parallel_runs = child.num("parallel_runs").unwrap_or(1.0).max(1.0) as usize;
                 let length_m = child.num("length_m").unwrap_or(30.0);
+                let iz_a = cable_ampacity_a(&cable, area_mm2, parallel_runs);
                 feeder_spans.insert(id.clone(), child.span.clone());
                 feeders.push(SldFeeder {
                     id,
@@ -403,7 +444,7 @@ pub fn compile_power_sld(project: &ProjectAst) -> CanonicalIr {
                     parallel_runs,
                     length_m,
                     ib_a: 0.0,
-                    iz_a: copper_ampacity_a(area_mm2, parallel_runs),
+                    iz_a,
                     du_pct: 0.0,
                 });
             }
@@ -425,6 +466,7 @@ pub fn compile_power_sld(project: &ProjectAst) -> CanonicalIr {
                 let kvar = child.num("kvar").unwrap_or(0.0);
                 let pf = child.num("pf").unwrap_or(0.85).clamp(0.5, 1.0);
                 let demand = child.num("demand").unwrap_or(1.0).clamp(0.1, 1.0);
+                let iz_a = cable_ampacity_a(&cable, area_mm2, parallel_runs);
                 load_spans.insert(id.clone(), child.span.clone());
                 loads.push(SldLoad {
                     id,
@@ -447,7 +489,7 @@ pub fn compile_power_sld(project: &ProjectAst) -> CanonicalIr {
                     p_eff_kw: 0.0,
                     q_eff_kvar: 0.0,
                     ib_a: 0.0,
-                    iz_a: copper_ampacity_a(area_mm2, parallel_runs),
+                    iz_a,
                     du_branch_pct: 0.0,
                     du_total_pct: 0.0,
                 });
@@ -485,9 +527,8 @@ pub fn compile_power_sld(project: &ProjectAst) -> CanonicalIr {
                 s_va / (3.0_f64.sqrt() * u_v)
             };
         }
-        // Branch cable voltage drop: dU% = (sqrt(3) * I * L * (r*cosφ + x*sinφ)) / Un * 100
-        // Cu rho at 70°C ~ 0.0215 ohm*mm2/m, x ~ 0.08 mohm/m
-        let r_ohm = (0.0215 * ld.length_m) / (ld.area_mm2.max(1.5) * (ld.parallel_runs as f64));
+        let rho = cable_rho_70c(&ld.cable);
+        let r_ohm = (rho * ld.length_m) / (ld.area_mm2.max(1.5) * (ld.parallel_runs as f64));
         let x_ohm = (0.00008 * ld.length_m) / (ld.parallel_runs as f64);
         let sin_phi = (1.0 - ld.pf * ld.pf).max(0.0).sqrt();
         let dv_v = if ld.phases == 1 {
@@ -549,7 +590,7 @@ pub fn compile_power_sld(project: &ProjectAst) -> CanonicalIr {
         }
         for (i, b) in buses.iter_mut().enumerate() {
             b.p_kw = bus_p[i];
-            b.q_kvar = bus_q[i].max(0.0); // Clamp net leading Q at 0 for apparent power
+            b.q_kvar = bus_q[i];
             b.s_kva = b.p_kw.hypot(b.q_kvar);
             b.pf = if b.s_kva > 1e-6 { (b.p_kw / b.s_kva).clamp(0.0, 1.0) } else { 1.0 };
             b.current_a = (b.s_kva * 1000.0) / (3.0_f64.sqrt() * b.voltage_v);
@@ -562,7 +603,8 @@ pub fn compile_power_sld(project: &ProjectAst) -> CanonicalIr {
         if let Some(&ti) = bus_index.get(&f.to_bus) {
             let child = &buses[ti];
             f.ib_a = child.current_a;
-            let r_ohm = (0.0215 * f.length_m) / (f.area_mm2.max(1.5) * (f.parallel_runs as f64));
+            let rho = cable_rho_70c(&f.cable);
+            let r_ohm = (rho * f.length_m) / (f.area_mm2.max(1.5) * (f.parallel_runs as f64));
             let x_ohm = (0.00008 * f.length_m) / (f.parallel_runs as f64);
             let sin_phi = (1.0 - child.pf * child.pf).max(0.0).sqrt();
             let dv_v = 3.0_f64.sqrt() * f.ib_a * (r_ohm * child.pf + x_ohm * sin_phi);
@@ -573,41 +615,55 @@ pub fn compile_power_sld(project: &ProjectAst) -> CanonicalIr {
     // =========================================================================
     // 3. TOP-DOWN IEC 60909 SHORT-CIRCUIT IMPEDANCE (Ik3'') & CUMULATIVE dU%
     // =========================================================================
-    // Seed main buses from their active (non-standby) primary sources
+    // Seed main buses from their active (non-standby) primary sources.
+    // Upstream MV grid impedance Z_Q sits ONCE in series upstream of parallel transformers!
     for b in &mut buses {
         let active_srcs: Vec<&SldSource> = sources
             .iter()
             .filter(|s| s.bus == b.id && !s.standby && (s.kind == "transformer" || s.kind == "generator"))
             .collect();
         if !active_srcs.is_empty() {
-            // Parallel equivalent source impedance in mOhm:
-            // Z_T = (uk/100) * Un^2 / Sn; typical LV transformer R/X ~ 0.30
+            let c_max = iec60909_c_max(b.voltage_v);
+            let sk_mva = mv_intake.as_ref().map(|m| m.sk_mva).unwrap_or(500.0);
+            let has_tx = active_srcs.iter().any(|s| s.kind == "transformer");
+            // Upstream MV network impedance referred to LV bus (IEC 60909: R_Q = 0.10 * X_Q)
+            let (r_q_ohm, x_q_ohm) = if has_tx {
+                let z_q = (c_max * b.voltage_v * b.voltage_v) / (sk_mva.max(10.0) * 1_000_000.0);
+                (z_q * 0.0995, z_q * 0.995)
+            } else {
+                (0.0, 0.0)
+            };
+
             let mut sum_y_re = 0.0;
             let mut sum_y_im = 0.0;
-            let sk_mva = mv_intake.as_ref().map(|m| m.sk_mva).unwrap_or(500.0);
             for src in active_srcs {
-                let z_ohm = (src.uk_pct / 100.0) * (src.lv_v * src.lv_v) / (src.rating_kva * 1000.0);
-                // Exact IEC 60909 upstream MV grid impedance referred to LV: Zq = (1.05 * Un^2) / Sk''
-                let z_grid = if src.kind == "transformer" {
-                    (1.05 * src.lv_v * src.lv_v) / (sk_mva.max(10.0) * 1_000_000.0)
+                let z_ohm = (src.uk_pct / 100.0) * (src.lv_v * src.lv_v) / (src.rating_kva.max(1.0) * 1000.0);
+                // Rating-dependent transformer R/X ratio (IEC 60909 / IEEE C37.010 typical LV oil/dry)
+                let rx: f64 = if src.kind == "generator" {
+                    0.15
+                } else if src.rating_kva >= 1000.0 {
+                    0.15
+                } else if src.rating_kva >= 400.0 {
+                    0.25
                 } else {
-                    0.0
+                    0.35
                 };
-                let z_tot = z_ohm + z_grid;
-                let r = z_tot * 0.28;
-                let x = z_tot * 0.96;
-                let denom = r * r + x * x;
+                let x = z_ohm / (1.0 + rx * rx).sqrt();
+                let r = rx * x;
+                let denom = (r * r + x * x).max(1e-12);
                 sum_y_re += r / denom;
                 sum_y_im += -x / denom;
             }
-            let y_sq = sum_y_re * sum_y_re + sum_y_im * sum_y_im;
-            let r_eq = (sum_y_re / y_sq) * 1000.0; // mOhm
-            let x_eq = (-sum_y_im / y_sq) * 1000.0; // mOhm
+            let y_sq = (sum_y_re * sum_y_re + sum_y_im * sum_y_im).max(1e-12);
+            let r_bank_ohm = sum_y_re / y_sq;
+            let x_bank_ohm = -sum_y_im / y_sq;
+            // Series combination: Z_total = Z_Q_upstream + Z_parallel_bank
+            let r_eq = (r_q_ohm + r_bank_ohm) * 1000.0; // mOhm
+            let x_eq = (x_q_ohm + x_bank_ohm) * 1000.0; // mOhm
             b.z_r_mohm = r_eq;
             b.z_x_mohm = x_eq;
-            let z_mohm = r_eq.hypot(x_eq).max(0.5);
-            // IEC 60909 c_max = 1.05 for LV systems
-            b.ik3_ka = (1.05 * b.voltage_v) / (3.0_f64.sqrt() * z_mohm);
+            let z_mohm = r_eq.hypot(x_eq).max(1e-4);
+            b.ik3_ka = (c_max * b.voltage_v) / (3.0_f64.sqrt() * z_mohm);
         }
     }
 
@@ -616,14 +672,16 @@ pub fn compile_power_sld(project: &ProjectAst) -> CanonicalIr {
         for f in &feeders {
             if let (Some(&fi), Some(&ti)) = (bus_index.get(&f.from_bus), bus_index.get(&f.to_bus)) {
                 if buses[fi].ik3_ka > 0.0 {
-                    let r_c_mohm = (18.5 * f.length_m) / (f.area_mm2.max(1.5) * (f.parallel_runs as f64));
+                    let rho20 = cable_rho_20c_mohm(&f.cable);
+                    let r_c_mohm = (rho20 * f.length_m) / (f.area_mm2.max(1.5) * (f.parallel_runs as f64));
                     let x_c_mohm = (0.08 * f.length_m) / (f.parallel_runs as f64);
                     let r_tot = buses[fi].z_r_mohm + r_c_mohm;
                     let x_tot = buses[fi].z_x_mohm + x_c_mohm;
-                    let z_tot = r_tot.hypot(x_tot).max(0.5);
+                    let z_tot = r_tot.hypot(x_tot).max(1e-4);
+                    let c_max = iec60909_c_max(buses[ti].voltage_v);
                     buses[ti].z_r_mohm = r_tot;
                     buses[ti].z_x_mohm = x_tot;
-                    buses[ti].ik3_ka = (1.05 * buses[ti].voltage_v) / (3.0_f64.sqrt() * z_tot);
+                    buses[ti].ik3_ka = (c_max * buses[ti].voltage_v) / (3.0_f64.sqrt() * z_tot);
                     buses[ti].du_pct_from_main = buses[fi].du_pct_from_main + f.du_pct;
                 }
             }
@@ -641,6 +699,21 @@ pub fn compile_power_sld(project: &ProjectAst) -> CanonicalIr {
     // =========================================================================
     // 4. EXACT IEC 60909 / IEC 60364 VERIFICATION RULES (S1 – S6)
     // =========================================================================
+    // Guard against vacuous passes on empty or disconnected SLD designs!
+    if buses.is_empty() || sources.is_empty() || loads.is_empty() {
+        diagnostics.push(Diagnostic::error(
+            "E_SLD_EMPTY_DESIGN",
+            "power",
+            format!(
+                "Incomplete power_sld '{}' (buses={}, sources={}, loads={}); cannot pass IEC verification vacuously",
+                name,
+                buses.len(),
+                sources.len(),
+                loads.len()
+            ),
+            Some(tree.span.clone()),
+        ));
+    }
 
     // S1: Source & Busbar Capacity + N-1 Single-Transformer Contingency!
     let mut s1_errs: Vec<String> = Vec::new();
@@ -906,7 +979,21 @@ pub fn compile_power_sld(project: &ProjectAst) -> CanonicalIr {
     let mut max_ik3 = 0.0_f64;
     for b in &buses {
         max_ik3 = max_ik3.max(b.ik3_ka);
-        if b.ik3_ka > b.icu_ka + 1e-3 {
+        if b.ik3_ka <= 1e-6 {
+            s4_errs.push(format!("Bus {} is unfed/islanded (Ik3''=0 kA)", b.id));
+            diagnostics.push(
+                Diagnostic::error(
+                    "E_SLD_UNFED_BUS",
+                    "power",
+                    format!(
+                        "Busbar '{}' has no active upstream source/feeder path (Ik3''=0 kA); cannot pass S4 vacuously",
+                        b.id
+                    ),
+                    bus_spans.get(&b.id).cloned(),
+                )
+                .with_entities(vec![b.id.clone()]),
+            );
+        } else if b.ik3_ka > b.icu_ka + 1e-3 {
             s4_errs.push(format!("Bus {} Ik3={:.1}kA > {:.0}kA", b.id, b.ik3_ka, b.icu_ka));
             diagnostics.push(
                 Diagnostic::error(
